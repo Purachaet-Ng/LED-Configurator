@@ -1,0 +1,21 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@rdthunderthailand/thunderone-theme/tailwind/v4.css";
+
+/* Classes used inside the theme package (t1Status, T1Icon). */
+@source "../node_modules/@rdthunderthailand/thunderone-theme/dist";
+
+/* Light theme only (DS-06): bind `dark:` to a class that is never set,
+   so shadcn's dark: utilities never follow the OS setting. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@media print {
+  @page { size: A4 landscape; margin: 10mm; }
+  .no-print { display: none !important; }
+  body { background: var(--color-card); }
+}
+
+/* Steppers have their own − / + buttons: hide the native number spinner that covers the unit label. */
+input[type="number"] { appearance: textfield; }
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
