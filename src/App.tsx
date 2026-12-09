@@ -31,6 +31,8 @@ export default function App() {
   const [selectedId, setSelectedId] = useState(FIRST_WALL.id)
   const [view, setView] = useState<View>('blueprint')
   const [showFigure, setShowFigure] = useState(true)
+  const [showGuide, setShowGuide] = useState(true)
+  const [showCenterDims, setShowCenterDims] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const nextId = useRef(1)
 
@@ -38,7 +40,7 @@ export default function App() {
     () =>
       walls.map((wall) => {
         const model = byId(wall.modelId)
-        return { wall, model, result: calcWall(model, wall.cols, wall.rows, wall.wallMm) }
+        return { wall, model, result: calcWall(model, wall.cols, wall.rows, wall.wallMm, wall.offsetMm) }
       }),
     [walls],
   )
@@ -97,12 +99,13 @@ export default function App() {
             selectedId={selId}
             model={selected.model}
             showSetup={new Set(models.map((m) => m.environment)).size > 1}
+            marginMm={selected.result.marginMm}
             onUnit={setUnit}
             onSelect={setSelectedId}
             onAdd={addWall}
             onRemove={removeWall}
             onWall={(p) => patch(selId, p)}
-            onFit={() => patch(selId, { preset: 'none', ...fitToWall(selected.model, selected.wall.wallMm) })}
+            onFit={() => patch(selId, { preset: 'none', offsetMm: undefined, ...fitToWall(selected.model, selected.wall.wallMm) })}
             onPreset={setPreset}
             onPickModel={() => setPickerOpen(true)}
             onUpload={upload}
@@ -116,7 +119,12 @@ export default function App() {
             onViewChange={setView}
             showFigure={showFigure}
             onShowFigure={setShowFigure}
+            showGuide={showGuide}
+            onShowGuide={setShowGuide}
+            showCenterDims={showCenterDims}
+            onShowCenterDims={setShowCenterDims}
             onGrid={(p) => patch(selId, { ...p, preset: 'none' })}
+            onMove={(offsetMm) => patch(selId, { offsetMm })}
             onExport={() => window.print()}
           />
           <SpecSummary item={selected} unit={unit} />

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import models from '@/data/models.json'
-import { calcWall, colsRowsForResolution, fitToWall, formatLength, patchWall, type LedModel, type Wall } from './led'
+import { calcWall, colsRowsForResolution, fitToWall, formatLength, patchWall, lockAxis, snapPosition, type LedModel, type Wall } from './led'
 
 const all = models as LedModel[]
 const find = (id: string) => all.find((m) => m.id === id)!
@@ -53,6 +53,28 @@ describe('led', () => {
     expect([r.powerMaxW, r.powerAvgW]).toEqual([156, 54])
     expect(r.weightKg).toBeCloseTo(2.4, 5)
     expect(Math.round(r.heatMaxBtu!)).toBe(532)
+  })
+
+  it('places the screen: centered by default, offset kept inside the wall', () => {
+    expect(calcWall(wide, 1, 1, wallMm).marginMm).toEqual({ x: 2340, y: 1420 })
+    expect(calcWall(wide, 1, 1, wallMm, { x: 100, y: 200 }).marginMm).toEqual({ x: 100, y: 200 })
+    expect(calcWall(wide, 1, 1, wallMm, { x: -50, y: 9999 }).marginMm).toEqual({ x: 0, y: 2840 })
+    expect(calcWall(wide, 20, 1, wallMm, { x: 100, y: 0 }).marginMm.x).toBe(-700) // wider than the wall: stays centered
+  })
+
+  it('snaps to wall edges and center within the threshold only', () => {
+    const screen = { w: 320, h: 160 }
+    const snap = (x: number, y: number) => snapPosition({ x, y }, screen, wallMm, 20)
+    expect(snap(10, 1430)).toEqual({ pos: { x: 0, y: 1420 }, guide: { x: 0, y: 1500 } })
+    expect(snap(2350, 2850)).toEqual({ pos: { x: 2340, y: 2840 }, guide: { x: 2500, y: 3000 } })
+    expect(snap(1000, 1000).guide).toEqual({ x: null, y: null })
+    expect(snapPosition({ x: 5, y: 5 }, { w: 6000, h: 160 }, wallMm, 20).guide.x).toBeNull() // wider than wall
+  })
+
+  it('shift-drag keeps only the larger move', () => {
+    const start = { x: 100, y: 200 }
+    expect(lockAxis({ x: 400, y: 260 }, start)).toEqual({ x: 400, y: 200 })
+    expect(lockAxis({ x: 130, y: 600 }, start)).toEqual({ x: 100, y: 600 })
   })
 
   it('formats lengths', () => {

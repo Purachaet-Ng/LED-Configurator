@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react'
 import { T1Icon } from '@rdthunderthailand/thunderone-theme/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -6,7 +7,7 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
-import { formatLength, PERSON_MM, wallLabel, type LedModel, type Unit, type Wall, type WallResult } from '@/lib/led'
+import { formatLength, lockAxis, PERSON_MM, snapPosition, wallLabel, type LedModel, type Point, type Unit, type Wall, type WallResult } from '@/lib/led'
 
 export type View = 'blueprint' | 'render'
 
@@ -28,14 +29,19 @@ function Content({ wall, resolution }: { wall: Wall; resolution: string }) {
   )
 }
 
-export function WallPreview({ item, unit, view, onViewChange, showFigure, onShowFigure, onGrid, onExport }: {
+export function WallPreview({ item, unit, view, onViewChange, showFigure, onShowFigure, showGuide, onShowGuide, showCenterDims, onShowCenterDims, onGrid, onMove, onExport }: {
   item: WallItem
   unit: Unit
   view: View
   onViewChange: (v: View) => void
   showFigure: boolean
   onShowFigure: (show: boolean) => void
+  showGuide: boolean
+  onShowGuide: (show: boolean) => void
+  showCenterDims: boolean
+  onShowCenterDims: (show: boolean) => void
   onGrid: (patch: { cols?: number; rows?: number }) => void
+  onMove: (offsetMm: Point) => void
   onExport: () => void
 }) {
   const { wall, model, result } = item
@@ -46,19 +52,31 @@ export function WallPreview({ item, unit, view, onViewChange, showFigure, onShow
   const big = Math.max(W, H, screenMm.w, screenMm.h, PERSON_MM)
   const pad = big * 0.14
   const font = big * 0.028
-  const sx = (W - screenMm.w) / 2
-  const sy = (H - screenMm.h) / 2
+  const sx = marginMm.x
+  const sy = marginMm.y
+  const svgRef = useRef<SVGSVGElement>(null)
+  const grab = useRef<Point | null>(null) // pointer offset inside the screen while dragging
+  const origin = useRef<Point>({ x: 0, y: 0 }) // screen position when the drag began
+  const [snapped, setSnapped] = useState<{ x: number | null; y: number | null }>({ x: null, y: null })
+  const endDrag = () => {
+    grab.current = null
+    setSnapped({ x: null, y: null })
+  }
+  const atPointer = (e: React.PointerEvent) =>
+    new DOMPoint(e.clientX, e.clientY).matrixTransform(svgRef.current!.getScreenCTM()!.inverse())
   const personW = PERSON_MM * 0.3
-  // − sits left / above the screen, + sits right / below it (the side the grid grows on); keep room for them.
+  // − sits left / above the screen, + sits right / below it (the side the grid grows on).
+  // The viewBox must not depend on where the screen sits, or the wall shifts while you drag:
+  // only a screen larger than the wall (always centered) widens it.
   const r = font * 0.85
   const gap = font * 0.4
   const rowCx = sx + screenMm.w / 2
-  const right = Math.max(W, sx + screenMm.w + font * 3)
+  const right = Math.max(W, sx + screenMm.w)
   const personX = right + pad * 0.6
-  const minX = Math.min(0, sx - font * 3) - pad - font * 3 // room for left labels
-  const minY = Math.min(0, sy - font * 3) - pad
-  const maxX = (showFigure ? personX + personW : right) + pad * 0.4
-  const maxY = Math.max(H, sy + screenMm.h + font * 3) + pad * 0.6
+  const minX = Math.min(0, sx) - pad - font * 3 // room for left labels
+  const minY = Math.min(0, sy) - pad
+  const maxX = (showFigure ? personX + personW : right) + pad * 0.5
+  const maxY = Math.max(H, sy + screenMm.h) + pad * 0.6
   const dimTop = Math.min(0, sy) - pad * 0.45
   const dimLeft = Math.min(0, sx) - pad * 0.45
   const len = (mm: number) => formatLength(mm, unit)
@@ -83,6 +101,69 @@ export function WallPreview({ item, unit, view, onViewChange, showFigure, onShow
         <text x={dimLeft - font * 0.7} y={(y1 + y2) / 2} fontSize={font} textAnchor="end" dominantBaseline="middle" className={strong ? 'fill-primary font-semibold' : 'fill-muted-foreground'}>{len(y2 - y1)}</text>
       </g>
     )
+
+  // Dimension from the LED center out to a wall edge: a line on the axis `at`, labelled with its length.
+  // The label slides along the line and flips sides until it clears the four +/- handles.
+  const handles: Point[] = [
+    { x: sx - gap - r, y: sy + screenMm.h / 2 },
+    { x: sx + screenMm.w + gap + r, y: sy + screenMm.h / 2 },
+    { x: sx + screenMm.w / 2, y: sy - gap - r },
+    { x: sx + screenMm.w / 2, y: sy + screenMm.h + gap + r },
+  ]
+  const hitsHandle = (b: { x1: number; x2: number; y1: number; y2: number }) =>
+    handles.some((c) => {
+      const dx = Math.max(b.x1 - c.x, 0, c.x - b.x2)
+      const dy = Math.max(b.y1 - c.y, 0, c.y - b.y2)
+      return dx * dx + dy * dy < (r + font * 0.2) ** 2
+    })
+  const centerDim = (from: number, to: number, at: number, dir: 'h' | 'v') => {
+    const horizontal = dir === 'h'
+    const t = font * 0.4
+    const text = len(to - from)
+    const w = text.length * font * 0.65
+    const p = (a: number, b: number) => (horizontal ? { x: a, y: b } : { x: b, y: a })
+    const [a, b] = [p(from, at), p(to, at)]
+    const tick = (c: Point) => (
+      <line x1={horizontal ? c.x : c.x - t} x2={horizontal ? c.x : c.x + t} y1={horizontal ? c.y - t : c.y} y2={horizontal ? c.y + t : c.y} className="stroke-chart-1" vectorEffect="non-scaling-stroke" />
+    )
+    // Candidate labels, nearest the line first: slide along it, flip sides, then lift off the line, last above or beside the handles.
+    const clear = (horizontal ? screenMm.h : screenMm.w) / 2 + gap + 2 * r - font * 0.3 // lift that clears the handles on the cross axis
+    const spots = [0, font * 0.8, clear].flatMap((lift) =>
+      [0.5, 0.3, 0.7, 0.15, 0.85, 0.97, ...(from === 0 ? [-0.3, -0.6] : [1.3, 1.6])].flatMap((f) => { // last two sit just past the wall edge
+        const c = from + f * (to - from)
+        return [-1, 1].map((side) => {
+          const off = font * 0.6 + lift
+          if (horizontal) {
+            const base = side < 0 ? at - off : at + off + font // text baseline
+            return { x: c, y: base, anchor: 'middle' as const, box: { x1: c - w / 2, x2: c + w / 2, y1: base - font, y2: base + font * 0.35 } }
+          }
+          const edge = at + side * off
+          const end = at + side * (off + w)
+          return { x: edge, y: c, anchor: side < 0 ? ('end' as const) : ('start' as const), box: { x1: Math.min(edge, end), x2: Math.max(edge, end), y1: c - font / 2, y2: c + font / 2 } }
+        })
+      }),
+    )
+    const spot = spots.find((s) => !hitsHandle(s.box)) ?? spots[0]
+    return (
+      <g key={`cd${dir}${from}`}>
+        <line x1={a.x} x2={b.x} y1={a.y} y2={b.y} className="stroke-chart-1" strokeWidth={1.5} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />
+        {tick(a)}
+        {tick(b)}
+        <text
+          x={spot.x}
+          y={spot.y}
+          fontSize={font}
+          textAnchor={spot.anchor}
+          dominantBaseline={horizontal ? 'auto' : 'middle'}
+          paintOrder="stroke"
+          strokeWidth={font * 0.35}
+          className="fill-chart-1 stroke-card font-semibold"
+        >
+          {text}
+        </text>
+      </g>
+    )
+  }
 
   const handle = (cx: number, cy: number, glyph: string, label: string, disabled: boolean, onClick: () => void) => (
     <g
@@ -119,6 +200,14 @@ export function WallPreview({ item, unit, view, onViewChange, showFigure, onShow
             <Switch id="scale-figure" size="sm" checked={showFigure} onCheckedChange={onShowFigure} />
             <Label htmlFor="scale-figure" className="text-body-sm text-muted-foreground">Scale figure</Label>
           </div>
+          <div className="flex items-center gap-2 print:hidden">
+            <Switch id="align-guide" size="sm" checked={showGuide} onCheckedChange={onShowGuide} />
+            <Label htmlFor="align-guide" className="text-body-sm text-muted-foreground">Alignment guide</Label>
+          </div>
+          <div className="flex items-center gap-2 print:hidden">
+            <Switch id="center-dims" size="sm" checked={showCenterDims} onCheckedChange={onShowCenterDims} />
+            <Label htmlFor="center-dims" className="text-body-sm text-muted-foreground">Center distances</Label>
+          </div>
         </div>
         <div className="flex items-center gap-2">
           {!result.fitsWall && <Badge variant="warning"><T1Icon.warning />Screen is larger than the wall</Badge>}
@@ -131,6 +220,7 @@ export function WallPreview({ item, unit, view, onViewChange, showFigure, onShow
       <CardContent className="flex flex-col gap-2 px-4">
         <div className="rounded-lg bg-muted p-4">
           <svg
+            ref={svgRef}
             viewBox={`${minX} ${minY} ${maxX - minX} ${maxY - minY}`}
             role="img"
             aria-label={`${label}: ${model.id}, ${cols} × ${rows} modules, ${len(screenMm.w)} × ${len(screenMm.h)}, on a ${len(W)} × ${len(H)} wall`}
@@ -138,6 +228,27 @@ export function WallPreview({ item, unit, view, onViewChange, showFigure, onShow
           >
             <rect x={0} y={0} width={W} height={H} className="fill-card stroke-border" vectorEffect="non-scaling-stroke" />
 
+            <g
+              className="cursor-move touch-none print:cursor-default"
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId)
+                const p = atPointer(e)
+                grab.current = { x: p.x - sx, y: p.y - sy }
+                origin.current = { x: sx, y: sy }
+              }}
+              onPointerMove={(e) => {
+                if (!grab.current) return
+                const p = atPointer(e)
+                let raw = { x: p.x - grab.current.x, y: p.y - grab.current.y }
+                if (e.shiftKey) raw = lockAxis(raw, origin.current)
+                if (!showGuide) return onMove({ x: Math.round(raw.x), y: Math.round(raw.y) })
+                const s = snapPosition(raw, screenMm, wallMm, big * 0.012)
+                setSnapped(s.guide)
+                onMove({ x: Math.round(s.pos.x), y: Math.round(s.pos.y) })
+              }}
+              onPointerUp={endDrag}
+              onPointerCancel={endDrag}
+            >
             <rect x={sx} y={sy} width={screenMm.w} height={screenMm.h} className={view === 'blueprint' ? 'fill-primary-soft' : 'fill-foreground'} />
             {view === 'render' && (
               <foreignObject x={sx} y={sy} width={screenMm.w} height={screenMm.h}>
@@ -157,6 +268,7 @@ export function WallPreview({ item, unit, view, onViewChange, showFigure, onShow
               </g>
             )}
             <rect x={sx} y={sy} width={screenMm.w} height={screenMm.h} className="fill-none stroke-primary" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+            </g>
 
             {view === 'blueprint' && (
               <g className="print:hidden">
@@ -164,6 +276,25 @@ export function WallPreview({ item, unit, view, onViewChange, showFigure, onShow
                 {handle(colPlus, colY, '+', 'Add column', false, () => onGrid({ cols: cols + 1 }))}
                 {handle(rowCx, rowMinus, '−', 'Remove row', rows <= 1, () => onGrid({ rows: rows - 1 }))}
                 {handle(rowCx, rowPlus, '+', 'Add row', false, () => onGrid({ rows: rows + 1 }))}
+              </g>
+            )}
+
+            {showGuide && (
+              <g className="pointer-events-none stroke-info print:hidden" strokeDasharray="6 6" vectorEffect="non-scaling-stroke" aria-hidden>
+                {/* Wall center, always shown; the line the screen snaps to is drawn solid while dragging. */}
+                <line x1={W / 2} x2={W / 2} y1={Math.min(0, sy) - font} y2={Math.max(H, sy + screenMm.h) + font} strokeWidth={1} opacity={0.5} vectorEffect="non-scaling-stroke" />
+                <line y1={H / 2} y2={H / 2} x1={Math.min(0, sx) - font} x2={Math.max(W, sx + screenMm.w) + font} strokeWidth={1} opacity={0.5} vectorEffect="non-scaling-stroke" />
+                {snapped.x != null && <line x1={snapped.x} x2={snapped.x} y1={Math.min(0, sy) - font} y2={Math.max(H, sy + screenMm.h) + font} strokeDasharray="none" strokeWidth={2} vectorEffect="non-scaling-stroke" />}
+                {snapped.y != null && <line y1={snapped.y} y2={snapped.y} x1={Math.min(0, sx) - font} x2={Math.max(W, sx + screenMm.w) + font} strokeDasharray="none" strokeWidth={2} vectorEffect="non-scaling-stroke" />}
+              </g>
+            )}
+            {showCenterDims && (
+              <g className="pointer-events-none">
+                {/* LED center to each wall edge. */}
+                {centerDim(0, rowCx, colY, 'h')}
+                {centerDim(rowCx, W, colY, 'h')}
+                {centerDim(0, colY, rowCx, 'v')}
+                {centerDim(colY, H, rowCx, 'v')}
               </g>
             )}
 

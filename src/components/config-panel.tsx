@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { cn } from '@/lib/utils'
-import { MAX_WALLS, MM_PER, toUnit, wallLabel, type LedModel, type ResolutionPreset, type Unit, type Wall } from '@/lib/led'
+import { MAX_WALLS, MM_PER, toUnit, wallLabel, type LedModel, type Point, type ResolutionPreset, type Unit, type Wall } from '@/lib/led'
 
 function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
@@ -74,7 +74,7 @@ function Choice<T extends string>({ label, value, options, onChange }: {
 }
 
 export function ConfigPanel({
-  unit, walls, selectedId, model, showSetup,
+  unit, walls, selectedId, model, showSetup, marginMm,
   onUnit, onSelect, onAdd, onRemove, onWall, onFit, onPreset, onPickModel, onUpload,
 }: {
   unit: Unit
@@ -83,6 +83,8 @@ export function ConfigPanel({
   model: LedModel
   /** Show the indoor/outdoor choice; only when the catalog has both. */
   showSetup: boolean
+  /** Where the screen sits now: gap from the wall's left and top edges. */
+  marginMm: Point
   onUnit: (u: Unit) => void
   onSelect: (id: string) => void
   onAdd: () => void
@@ -99,6 +101,7 @@ export function ConfigPanel({
   const { wallMm } = selected
   const inUnit = (mm: number) => +toUnit(mm, unit).toFixed(2)
   const setSize = (axis: 'w' | 'h') => (v: number) => onWall({ wallMm: { ...wallMm, [axis]: v * MM_PER[unit] } })
+  const setPos = (axis: 'x' | 'y') => (v: number) => onWall({ offsetMm: { ...marginMm, [axis]: Math.round(v * MM_PER[unit]) } })
 
   return (
     <div className="flex flex-col gap-4">
@@ -158,6 +161,15 @@ export function ConfigPanel({
         )}
         <Stepper label="Wall width" value={inUnit(wallMm.w)} onChange={setSize('w')} step={0.1} min={0.1} suffix={unit} />
         <Stepper label="Wall height" value={inUnit(wallMm.h)} onChange={setSize('h')} step={0.1} min={0.1} suffix={unit} />
+      </Section>
+
+      <Section
+        title="Position"
+        action={<Button variant="outline" size="sm" onClick={() => onWall({ offsetMm: undefined })} disabled={!selected.offsetMm}>Center</Button>}
+      >
+        <Stepper label="From left" value={inUnit(marginMm.x)} onChange={setPos('x')} step={0.1} min={0} suffix={unit} />
+        <Stepper label="From top" value={inUnit(marginMm.y)} onChange={setPos('y')} step={0.1} min={0} suffix={unit} />
+        <p className="text-body-sm text-muted-foreground">Or drag the screen on the blueprint. Hold Shift to move along one axis.</p>
       </Section>
 
       <Section title="Display" action={<Button variant="outline" size="sm" onClick={onFit}>Fit to wall</Button>}>

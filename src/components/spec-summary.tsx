@@ -20,6 +20,7 @@ export function SpecSummary({ item, unit }: { item: WallItem; unit: Unit }) {
       ['Wall size (W × H)', `${len(wall.wallMm.w)} × ${len(wall.wallMm.h)}`],
       ['Wall setup', wall.environment === 'indoor' ? 'Indoor' : 'Outdoor'],
       ['Screen size (W × H)', `${len(result.screenMm.w)} × ${len(result.screenMm.h)}`],
+      ['Screen position (from left, top)', `${len(result.marginMm.x)}, ${len(result.marginMm.y)}`],
       ['Module size (W × H)', `${len(model.cabinetMm.w)} × ${len(model.cabinetMm.h)}`],
       ['Display area', area],
       ['Diagonal', `${formatNumber(result.diagonalInch, 2)} inch`],

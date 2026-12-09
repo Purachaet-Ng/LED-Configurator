@@ -35,6 +35,8 @@ export interface Wall {
   preset: ResolutionPreset
   content: ContentType
   upload?: Upload
+  /** Screen top-left from the wall's top-left corner. Centered when unset. */
+  offsetMm?: Point
 }
 
 // ponytail: fixed planning assumptions; move into each model when real product data needs them.
@@ -52,7 +54,34 @@ const PRESET_PX: Record<Exclude<ResolutionPreset, 'none'>, Size> = {
 
 export const wallLabel = (w: Pick<Wall, 'name'>) => w.name.trim() || 'Untitled wall'
 
-export function calcWall(model: LedModel, cols: number, rows: number, wallMm: Size) {
+/** Screen start along one axis: the offset kept inside the wall, or centered when unset or too big to fit. */
+const place = (offset: number | undefined, wall: number, screen: number) =>
+  offset == null || screen > wall ? (wall - screen) / 2 : Math.min(Math.max(offset, 0), wall - screen)
+
+/** Keep only the larger move since `start`: the other axis stays where the drag began (Shift-drag). */
+export function lockAxis(pos: Point, start: Point): Point {
+  return Math.abs(pos.x - start.x) >= Math.abs(pos.y - start.y) ? { x: pos.x, y: start.y } : { x: start.x, y: pos.y }
+}
+
+/**
+ * Snap a dragged screen position to the wall's left/top edge, center, or right/bottom edge.
+ * `guide` is the wall line (mm) the screen snapped to on that axis, or null.
+ */
+export function snapPosition(pos: Point, screen: Size, wall: Size, threshold: number) {
+  const axis = (p: number, s: number, w: number) => {
+    if (s <= w) {
+      for (const [start, line] of [[0, 0], [(w - s) / 2, w / 2], [w - s, w]] as const) {
+        if (Math.abs(p - start) <= threshold) return { p: start, guide: line as number | null }
+      }
+    }
+    return { p, guide: null as number | null }
+  }
+  const x = axis(pos.x, screen.w, wall.w)
+  const y = axis(pos.y, screen.h, wall.h)
+  return { pos: { x: x.p, y: y.p }, guide: { x: x.guide, y: y.guide } }
+}
+
+export function calcWall(model: LedModel, cols: number, rows: number, wallMm: Size, offsetMm?: Point) {
   const screenMm = { w: cols * model.cabinetMm.w, h: rows * model.cabinetMm.h }
   const resolution = { w: cols * model.cabinetPx.w, h: rows * model.cabinetPx.h }
   const cabinets = cols * rows
@@ -61,7 +90,7 @@ export function calcWall(model: LedModel, cols: number, rows: number, wallMm: Si
   const powerAvgW = per(model.powerAvgW)
   return {
     screenMm,
-    marginMm: { x: (wallMm.w - screenMm.w) / 2, y: (wallMm.h - screenMm.h) / 2 },
+    marginMm: { x: place(offsetMm?.x, wallMm.w, screenMm.w), y: place(offsetMm?.y, wallMm.h, screenMm.h) }, // left / top gap
     fitsWall: screenMm.w <= wallMm.w + EPS_MM && screenMm.h <= wallMm.h + EPS_MM,
     areaM2: (screenMm.w * screenMm.h) / 1e6,
     diagonalInch: Math.hypot(screenMm.w, screenMm.h) / 25.4,
