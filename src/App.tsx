@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import catalog from '@/data/models.json'
+import { T1Icon } from '@rdthunderthailand/thunderone-theme/icons'
 import { AppShell } from '@/components/app-shell'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ConfigPanel } from '@/components/config-panel'
 import { SpecSummary, WallsOverview } from '@/components/spec-summary'
 import { WallPreview, type View, type WallItem } from '@/components/wall-preview'
@@ -28,8 +31,8 @@ const FIRST_WALL: Wall = {
 const STORE_KEY = 'led-configurator'
 const SHARE_PREFIX = '#s='
 
-/** A share link wins, then the copy this browser saved last time, then a fresh wall. */
-function loadInitial(): Wall[] {
+/** A share link wins, then the copy this browser saved last time, then a fresh wall (`fresh`: first visit). */
+function loadInitial(): { walls: Wall[]; fresh: boolean } {
   const fromLink = location.hash.startsWith(SHARE_PREFIX) ? decodeState(location.hash.slice(SHARE_PREFIX.length), models) : null
   let fromStore: Wall[] | null = null
   try {
@@ -37,13 +40,15 @@ function loadInitial(): Wall[] {
   } catch {
     // storage blocked: start fresh
   }
-  return fromLink ?? fromStore ?? [FIRST_WALL]
+  const walls = fromLink ?? fromStore
+  return walls ? { walls, fresh: false } : { walls: [FIRST_WALL], fresh: true }
 }
 
 export default function App() {
-  const [start] = useState(loadInitial)
+  const [{ walls: start, fresh }] = useState(loadInitial)
   const [walls, setWalls] = useState<Wall[]>(start)
   const [selectedId, setSelectedId] = useState(start[0].id)
+  const [showIntro, setShowIntro] = useState(fresh)
   const [copied, setCopied] = useState(false)
   const [view, setView] = useState<View>('blueprint')
   const [showFigure, setShowFigure] = useState(true)
@@ -122,6 +127,12 @@ export default function App() {
   return (
     <AppShell
       subtitle="Size LED video walls: dimensions, resolution, power and heat"
+      actions={
+        <Button variant="ghost" size="sm" onClick={() => setShowIntro(true)}>
+          <T1Icon.help className="size-4" />
+          How it works
+        </Button>
+      }
       status={
         <>
           <span>Catalog: iMore modules ({models.length} models)</span>
@@ -129,6 +140,25 @@ export default function App() {
         </>
       }
     >
+      <Dialog open={showIntro} onOpenChange={setShowIntro}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="text-heading-dialog">How it works</DialogTitle>
+            <DialogDescription>Plan your LED screen in three steps, then send it to us.</DialogDescription>
+          </DialogHeader>
+          <ol className="flex list-decimal flex-col gap-3 pl-5 text-body-sm">
+            <li><span className="text-label-sm">Wall size:</span> enter the width and height of the wall the screen goes on.</li>
+            <li><span className="text-label-sm">Requested size:</span> click Add, enter the screen size you want, then pick a closest fit.</li>
+            <li><span className="text-label-sm">Share:</span> click Copy share link above the drawing and send us the link.</li>
+          </ol>
+          <p className="text-body-sm text-muted-foreground">
+            Optional: drag the screen on the drawing to place it, or change the module and pitch under Display.
+          </p>
+          <DialogFooter>
+            <Button onClick={() => setShowIntro(false)}>Get started</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <div className="grid gap-4 xl:grid-cols-3">
         <div className="print:hidden">
           <ConfigPanel

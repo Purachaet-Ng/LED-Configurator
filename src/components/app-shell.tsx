@@ -69,7 +69,7 @@ function Sidebar({ collapsed, onToggle, drawer }: { collapsed: boolean; onToggle
   )
 }
 
-export function AppShell({ subtitle, status, children }: { subtitle: string; status: ReactNode; children: ReactNode }) {
+export function AppShell({ subtitle, actions, status, children }: { subtitle: string; actions?: ReactNode; status: ReactNode; children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(() => window.innerWidth < 1280)
   const [drawerOpen, setDrawerOpen] = useState(false)
 
@@ -100,6 +100,7 @@ export function AppShell({ subtitle, status, children }: { subtitle: string; sta
             <h1 className="truncate text-title-page">{APP_NAME}</h1>
             <p className="truncate text-body-sm text-muted-foreground">{subtitle}</p>
           </div>
+          {actions && <div className="ml-auto flex shrink-0 items-center gap-2">{actions}</div>}
         </header>
 
         <main className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 print:overflow-visible print:p-0">{children}</main>
