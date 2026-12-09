@@ -74,13 +74,15 @@ function Choice<T extends string>({ label, value, options, onChange }: {
 }
 
 export function ConfigPanel({
-  unit, walls, selectedId, model,
+  unit, walls, selectedId, model, showSetup,
   onUnit, onSelect, onAdd, onRemove, onWall, onFit, onPreset, onPickModel, onUpload,
 }: {
   unit: Unit
   walls: Wall[]
   selectedId: string
   model: LedModel
+  /** Show the indoor/outdoor choice; only when the catalog has both. */
+  showSetup: boolean
   onUnit: (u: Unit) => void
   onSelect: (id: string) => void
   onAdd: () => void
@@ -146,12 +148,14 @@ export function ConfigPanel({
       </Section>
 
       <Section title="Wall size">
-        <Choice
-          label="Wall setup"
-          value={selected.environment}
-          onChange={(e) => onWall({ environment: e })}
-          options={[{ value: 'indoor', label: 'Indoor' }, { value: 'outdoor', label: 'Outdoor' }]}
-        />
+        {showSetup && (
+          <Choice
+            label="Wall setup"
+            value={selected.environment}
+            onChange={(e) => onWall({ environment: e })}
+            options={[{ value: 'indoor', label: 'Indoor' }, { value: 'outdoor', label: 'Outdoor' }]}
+          />
+        )}
         <Stepper label="Wall width" value={inUnit(wallMm.w)} onChange={setSize('w')} step={0.1} min={0.1} suffix={unit} />
         <Stepper label="Wall height" value={inUnit(wallMm.h)} onChange={setSize('h')} step={0.1} min={0.1} suffix={unit} />
       </Section>

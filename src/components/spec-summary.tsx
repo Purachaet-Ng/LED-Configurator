@@ -1,6 +1,6 @@
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { formatLength, formatNumber, wallLabel, type Unit } from '@/lib/led'
+import { formatLength, formatNumber, wallLabel, withUnit, type Unit } from '@/lib/led'
 import type { WallItem } from './wall-preview'
 
 const SQFT_PER_M2 = 10.7639
@@ -23,19 +23,19 @@ export function SpecSummary({ item, unit }: { item: WallItem; unit: Unit }) {
       ['Module size (W × H)', `${len(model.cabinetMm.w)} × ${len(model.cabinetMm.h)}`],
       ['Display area', area],
       ['Diagonal', `${formatNumber(result.diagonalInch, 2)} inch`],
-      ['Weight', `${formatNumber(result.weightKg, 1)} kg`],
+      ['Weight', withUnit(result.weightKg, 'kg', 1)],
     ]],
     ['Optical', [
       ['Resolution', `${result.resolution.w} × ${result.resolution.h}`],
       ['Pixel pitch', `${model.pitchMm} mm`],
-      ['Brightness', `${formatNumber(model.brightnessNits)} nits`],
-      ['Refresh rate', `${formatNumber(model.refreshHz)} Hz`],
+      ['Brightness', withUnit(model.brightnessNits, 'nits')],
+      ['Refresh rate', withUnit(model.refreshHz, 'Hz')],
     ]],
     ['Power and heat', [
-      ['Power consumption, max', `${formatNumber(result.powerMaxW)} W`],
-      ['Power consumption, average', `${formatNumber(result.powerAvgW)} W`],
-      ['Heat dissipation, max', `${formatNumber(result.heatMaxBtu)} BTU/h`],
-      ['Heat dissipation, average', `${formatNumber(result.heatAvgBtu)} BTU/h`],
+      ['Power consumption, max', withUnit(result.powerMaxW, 'W')],
+      ['Power consumption, average', withUnit(result.powerAvgW, 'W')],
+      ['Heat dissipation, max', withUnit(result.heatMaxBtu, 'BTU/h')],
+      ['Heat dissipation, average', withUnit(result.heatAvgBtu, 'BTU/h')],
     ]],
   ]
 
@@ -67,7 +67,8 @@ export function SpecSummary({ item, unit }: { item: WallItem; unit: Unit }) {
 export function WallsOverview({ items, unit }: { items: WallItem[]; unit: Unit }) {
   if (items.length < 2) return null
   const len = (mm: number) => formatLength(mm, unit)
-  const sum = (f: (i: WallItem) => number) => items.reduce((n, i) => n + f(i), 0)
+  const sum = (f: (i: WallItem) => number | null) =>
+    items.reduce<number | null>((n, i) => (n == null || f(i) == null ? null : n + f(i)!), 0)
   return (
     <Card className="gap-4 py-4 print:break-inside-avoid">
       <CardHeader className="px-4">
@@ -95,7 +96,7 @@ export function WallsOverview({ items, unit }: { items: WallItem[]; unit: Unit }
                 <TableCell className="t1-num text-right">{formatNumber(result.cabinets)}</TableCell>
                 <TableCell className="t1-num">{len(result.screenMm.w)} × {len(result.screenMm.h)}</TableCell>
                 <TableCell className="t1-num">{result.resolution.w} × {result.resolution.h}</TableCell>
-                <TableCell className="t1-num text-right">{formatNumber(result.powerMaxW)} W</TableCell>
+                <TableCell className="t1-num text-right">{withUnit(result.powerMaxW, 'W')}</TableCell>
               </TableRow>
             ))}
             <TableRow className="bg-muted/50 hover:bg-muted/50">
@@ -103,7 +104,7 @@ export function WallsOverview({ items, unit }: { items: WallItem[]; unit: Unit }
               <TableCell className="t1-num text-right text-label-sm">{formatNumber(sum((i) => i.result.cabinets))}</TableCell>
               <TableCell />
               <TableCell />
-              <TableCell className="t1-num text-right text-label-sm">{formatNumber(sum((i) => i.result.powerMaxW))} W</TableCell>
+              <TableCell className="t1-num text-right text-label-sm">{withUnit(sum((i) => i.result.powerMaxW), 'W')}</TableCell>
             </TableRow>
           </TableBody>
         </Table>

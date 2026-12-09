@@ -8,14 +8,15 @@ export interface LedModel {
   series: string
   environment: Environment
   pitchMm: number
-  cabinetMm: { w: number; h: number; d: number }
+  cabinetMm: { w: number; h: number }
   cabinetPx: { w: number; h: number }
   modulesPerCabinet: number
-  weightKg: number
-  powerMaxW: number
-  powerAvgW: number
-  brightnessNits: number
-  refreshHz: number
+  // Optional: leave out until a datasheet confirms them. The UI shows "—" and totals stay empty.
+  weightKg?: number
+  powerMaxW?: number
+  powerAvgW?: number
+  brightnessNits?: number
+  refreshHz?: number
 }
 
 export interface Size { w: number; h: number }
@@ -55,8 +56,9 @@ export function calcWall(model: LedModel, cols: number, rows: number, wallMm: Si
   const screenMm = { w: cols * model.cabinetMm.w, h: rows * model.cabinetMm.h }
   const resolution = { w: cols * model.cabinetPx.w, h: rows * model.cabinetPx.h }
   const cabinets = cols * rows
-  const powerMaxW = cabinets * model.powerMaxW
-  const powerAvgW = cabinets * model.powerAvgW
+  const per = (n?: number) => (n == null ? null : cabinets * n)
+  const powerMaxW = per(model.powerMaxW)
+  const powerAvgW = per(model.powerAvgW)
   return {
     screenMm,
     marginMm: { x: (wallMm.w - screenMm.w) / 2, y: (wallMm.h - screenMm.h) / 2 },
@@ -69,9 +71,9 @@ export function calcWall(model: LedModel, cols: number, rows: number, wallMm: Si
     controllers: Math.max(1, Math.ceil((resolution.w * resolution.h) / CONTROLLER_PX)),
     powerMaxW,
     powerAvgW,
-    heatMaxBtu: powerMaxW * W_TO_BTU,
-    heatAvgBtu: powerAvgW * W_TO_BTU,
-    weightKg: cabinets * model.weightKg,
+    heatMaxBtu: powerMaxW == null ? null : powerMaxW * W_TO_BTU,
+    heatAvgBtu: powerAvgW == null ? null : powerAvgW * W_TO_BTU,
+    weightKg: per(model.weightKg),
   }
 }
 
@@ -118,6 +120,12 @@ export function formatLength(mm: number, unit: Unit) {
   return `${toUnit(mm, unit).toFixed(2)} ${unit}`
 }
 
-export function formatNumber(n: number, digits = 0) {
+export function formatNumber(n: number | null | undefined, digits = 0) {
+  if (n == null) return '—'
   return n.toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: digits })
+}
+
+/** Number with a unit; just "—" when the value is unknown. */
+export function withUnit(n: number | null | undefined, unit: string, digits = 0) {
+  return n == null ? '—' : `${formatNumber(n, digits)} ${unit}`
 }

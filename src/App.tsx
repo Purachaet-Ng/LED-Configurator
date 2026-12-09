@@ -83,7 +83,7 @@ export default function App() {
       subtitle="Size LED video walls: dimensions, resolution, power and heat"
       status={
         <>
-          <span>Catalog: sample data ({models.length} models)</span>
+          <span>Catalog: iMore modules ({models.length} models)</span>
           <span>Walls: {walls.length}</span>
           <span>Units: {unit === 'm' ? 'meters' : 'feet'}</span>
         </>
@@ -96,6 +96,7 @@ export default function App() {
             walls={walls}
             selectedId={selId}
             model={selected.model}
+            showSetup={new Set(models.map((m) => m.environment)).size > 1}
             onUnit={setUnit}
             onSelect={setSelectedId}
             onAdd={addWall}

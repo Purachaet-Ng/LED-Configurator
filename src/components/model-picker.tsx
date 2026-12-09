@@ -42,18 +42,20 @@ export function ModelPicker({ open, onOpenChange, models, environment, value, on
       <DialogContent className="sm:max-w-4xl">
         <DialogHeader>
           <DialogTitle className="text-heading-dialog">Select model</DialogTitle>
-          <DialogDescription>Sample catalog, two module sizes (320 × 160 and 250 × 250 mm). Replace src/data/models.json with your real products.</DialogDescription>
+          <DialogDescription>iMore module-based LEDs, two module sizes (320 × 160 and 250 × 250 mm). A dash means the datasheet value is not available yet.</DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-wrap gap-2">
-          <Select value={env} onValueChange={(v) => setEnv(v as Environment | 'all')}>
-            <SelectTrigger aria-label="Environment" className="w-40"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All environments</SelectItem>
-              <SelectItem value="indoor">Indoor</SelectItem>
-              <SelectItem value="outdoor">Outdoor</SelectItem>
-            </SelectContent>
-          </Select>
+          {new Set(models.map((m) => m.environment)).size > 1 && (
+            <Select value={env} onValueChange={(v) => setEnv(v as Environment | 'all')}>
+              <SelectTrigger aria-label="Environment" className="w-40"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All environments</SelectItem>
+                <SelectItem value="indoor">Indoor</SelectItem>
+                <SelectItem value="outdoor">Outdoor</SelectItem>
+              </SelectContent>
+            </Select>
+          )}
           <Select value={pitch} onValueChange={(v) => setPitch(v as PitchRange)}>
             <SelectTrigger aria-label="Pixel pitch" className="w-44"><SelectValue /></SelectTrigger>
             <SelectContent>
@@ -103,7 +105,7 @@ export function ModelPicker({ open, onOpenChange, models, environment, value, on
                       </TableCell>
                       <TableCell className="t1-num">{m.pitchMm}</TableCell>
                       <TableCell className="t1-num">{formatNumber(m.brightnessNits)}</TableCell>
-                      <TableCell className="t1-num">{`${m.cabinetMm.w} × ${m.cabinetMm.h} × ${m.cabinetMm.d}`}</TableCell>
+                      <TableCell className="t1-num">{`${m.cabinetMm.w} × ${m.cabinetMm.h}`}</TableCell>
                       <TableCell className="t1-num">{formatNumber(m.refreshHz)}</TableCell>
                     </TableRow>
                   ))}
