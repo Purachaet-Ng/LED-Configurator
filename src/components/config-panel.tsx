@@ -9,7 +9,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
 import {
-  formatDelta, formatLength, MAX_WALLS, sizeOptions, toM, wallLabel,
+  formatDelta, formatLength, MAX_WALLS, orient, sizeOptions, toM, wallLabel,
   type LedModel, type Point, type ResolutionPreset, type Size, type Wall,
 } from '@/lib/led'
 
@@ -116,12 +116,13 @@ export function ConfigPanel({
   const usable = models.filter((m) => m.environment === selected.environment)
   // One entry per module size, at the pitch nearest the current one, sized to the request (or the current screen).
   const sizes = sizeOptions(usable, model, target ?? screenMm)
-  const pitches = usable.filter((m) => sizeKey(m) === sizeKey(model))
+  const pitches = usable.filter((m) => sizeKey(orient(m, selected.rotated)) === sizeKey(model))
   const pickSize = (key: string) => {
     const o = sizes.find((s) => sizeKey(s.model) === key)
     if (!o) return
     // An FHD/UHD preset re-sizes itself for the new module; otherwise keep the screen near the same size.
-    onWall(selected.preset === 'none' ? { modelId: o.model.id, cols: o.cols, rows: o.rows } : { modelId: o.model.id })
+    const module = { modelId: o.model.id, rotated: o.rotated }
+    onWall(selected.preset === 'none' ? { ...module, cols: o.cols, rows: o.rows } : module)
   }
   const setTarget = (axis: 'w' | 'h') => (v: number) => target && onWall({ targetMm: { ...target, [axis]: v * 1000 } })
   const setPos = (axis: 'x' | 'y') => (v: number) => onWall({ offsetMm: { ...marginMm, [axis]: Math.round(v * 1000) } })
@@ -201,11 +202,11 @@ export function ConfigPanel({
             <p className="text-label-section uppercase text-muted-foreground">Closest fit by module size</p>
             <ul className="flex flex-col gap-2">
               {options.map((o) => {
-                const active = o.model.id === model.id && o.cols === selected.cols && o.rows === selected.rows
+                const active = o.model.id === model.id && o.rotated === !!selected.rotated && o.cols === selected.cols && o.rows === selected.rows
                 return (
-                  <li key={o.model.id} className={cn('flex items-center justify-between gap-3 rounded-lg border p-3', active ? 'border-primary bg-primary-soft' : 'border-border')}>
+                  <li key={sizeKey(o.model)} className={cn('flex items-center justify-between gap-3 rounded-lg border p-3', active ? 'border-primary bg-primary-soft' : 'border-border')}>
                     <div className="min-w-0">
-                      <div className="text-label-sm">Module {o.model.cabinetMm.w} × {o.model.cabinetMm.h} mm · P{o.model.pitchMm}</div>
+                      <div className="text-label-sm">Module {o.model.cabinetMm.w} × {o.model.cabinetMm.h} mm{o.rotated && ' (rotated)'} · P{o.model.pitchMm}</div>
                       <div className="t1-num text-body-sm text-muted-foreground">
                         {o.cols} × {o.rows} = {formatLength(o.screenMm.w)} × {formatLength(o.screenMm.h)}
                       </div>
@@ -228,8 +229,8 @@ export function ConfigPanel({
             <Select value={sizeKey(model)} onValueChange={pickSize}>
               <SelectTrigger aria-label="Module size" className="min-w-0 flex-1"><SelectValue /></SelectTrigger>
               <SelectContent>
-                {sizes.map(({ model: m }) => (
-                  <SelectItem key={sizeKey(m)} value={sizeKey(m)}>{m.cabinetMm.w} × {m.cabinetMm.h} mm</SelectItem>
+                {sizes.map(({ model: m, rotated }) => (
+                  <SelectItem key={sizeKey(m)} value={sizeKey(m)}>{m.cabinetMm.w} × {m.cabinetMm.h} mm{rotated && ' (rotated)'}</SelectItem>
                 ))}
               </SelectContent>
             </Select>

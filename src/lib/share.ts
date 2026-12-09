@@ -46,6 +46,7 @@ function readWall(raw: unknown, i: number, models: LedModel[]): Wall | null {
     content: (['sample', 'none'] as ContentType[]).includes(r.content as ContentType) ? (r.content as ContentType) : 'sample',
     offsetMm: ox !== undefined && oy !== undefined ? { x: ox, y: oy } : undefined,
     targetMm: size(r.targetMm, 1),
+    rotated: r.rotated === true || undefined,
   }
 }
 

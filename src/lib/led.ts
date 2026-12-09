@@ -38,6 +38,8 @@ export interface Wall {
   offsetMm?: Point
   /** Screen size the customer asked for. Modules rarely land on it exactly. */
   targetMm?: Size
+  /** Modules turned 90° (portrait), e.g. 320 × 160 mounted as 160 × 320. */
+  rotated?: boolean
 }
 
 // ponytail: fixed planning assumptions; move into each model when real product data needs them.
@@ -81,6 +83,10 @@ export function snapPosition(pos: Point, screen: Size, wall: Size, threshold: nu
   const y = axis(pos.y, screen.h, wall.h)
   return { pos: { x: x.p, y: y.p }, guide: { x: x.guide, y: y.guide } }
 }
+
+/** The module as mounted: turned 90° swaps width and height, in mm and in pixels. */
+export const orient = (m: LedModel, rotated?: boolean): LedModel =>
+  rotated ? { ...m, cabinetMm: { w: m.cabinetMm.h, h: m.cabinetMm.w }, cabinetPx: { w: m.cabinetPx.h, h: m.cabinetPx.w } } : m
 
 export function calcWall(model: LedModel, cols: number, rows: number, wallMm: Size, offsetMm?: Point) {
   const screenMm = { w: cols * model.cabinetMm.w, h: rows * model.cabinetMm.h }
@@ -131,6 +137,7 @@ export const deviation = (screenMm: Size, targetMm: Size): Size => ({ w: screenM
 /**
  * Closest fit to the target for each module size in the catalog. Within a size it keeps the
  * pitch nearest the current model, so switching size does not jump to a very different pitch.
+ * Non-square modules are offered both ways round (landscape and turned 90°).
  */
 export function sizeOptions(models: LedModel[], current: LedModel, targetMm: Size) {
   const bySize = new Map<string, LedModel>()
@@ -139,11 +146,14 @@ export function sizeOptions(models: LedModel[], current: LedModel, targetMm: Siz
     const best = bySize.get(key)
     if (!best || Math.abs(m.pitchMm - current.pitchMm) < Math.abs(best.pitchMm - current.pitchMm)) bySize.set(key, m)
   }
-  return [...bySize.values()].map((model) => {
-    const fit = closestFit(model.cabinetMm, targetMm)
-    const screenMm = { w: fit.cols * model.cabinetMm.w, h: fit.rows * model.cabinetMm.h }
-    return { model, ...fit, screenMm, deviationMm: deviation(screenMm, targetMm) }
-  })
+  return [...bySize.values()].flatMap((base) =>
+    (base.cabinetMm.w === base.cabinetMm.h ? [false] : [false, true]).map((rotated) => {
+      const model = orient(base, rotated)
+      const fit = closestFit(model.cabinetMm, targetMm)
+      const screenMm = { w: fit.cols * model.cabinetMm.w, h: fit.rows * model.cabinetMm.h }
+      return { model, rotated, ...fit, screenMm, deviationMm: deviation(screenMm, targetMm) }
+    }),
+  )
 }
 
 /** Signed difference in mm: "+30 mm", "−70 mm". */
@@ -169,8 +179,9 @@ export function patchWall(wall: Wall, patch: Partial<Wall>, models: LedModel[]):
     const first = models.find((m) => m.environment === next.environment)
     if (first) next.modelId = first.id
   }
-  if (next.modelId !== wall.modelId && patch.cols === undefined && patch.rows === undefined && next.preset !== 'none') {
-    Object.assign(next, colsRowsForResolution(byId(next.modelId), next.preset))
+  const moduleChanged = next.modelId !== wall.modelId || !!next.rotated !== !!wall.rotated
+  if (moduleChanged && patch.cols === undefined && patch.rows === undefined && next.preset !== 'none') {
+    Object.assign(next, colsRowsForResolution(orient(byId(next.modelId), next.rotated), next.preset))
   }
   return next
 }

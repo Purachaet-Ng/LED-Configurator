@@ -5,7 +5,7 @@ import { ConfigPanel } from '@/components/config-panel'
 import { SpecSummary, WallsOverview } from '@/components/spec-summary'
 import { WallPreview, type View, type WallItem } from '@/components/wall-preview'
 import {
-  calcWall, colsRowsForResolution, fitToWall, MAX_WALLS, patchWall, sizeOptions,
+  calcWall, colsRowsForResolution, fitToWall, MAX_WALLS, orient, patchWall, sizeOptions,
   type LedModel, type ResolutionPreset, type Wall,
 } from '@/lib/led'
 import { decodeState, encodeState } from '@/lib/share'
@@ -78,7 +78,7 @@ export default function App() {
   const items: WallItem[] = useMemo(
     () =>
       walls.map((wall) => {
-        const model = byId(wall.modelId)
+        const model = orient(byId(wall.modelId), wall.rotated)
         return { wall, model, result: calcWall(model, wall.cols, wall.rows, wall.wallMm, wall.offsetMm) }
       }),
     [walls],
@@ -147,7 +147,7 @@ export default function App() {
             onPreset={setPreset}
             onUpload={upload}
             options={selected.wall.targetMm ? sizeOptions(models, selected.model, selected.wall.targetMm) : []}
-            onUseOption={(o) => patch(selId, { modelId: o.model.id, cols: o.cols, rows: o.rows, preset: 'none', offsetMm: undefined })}
+            onUseOption={(o) => patch(selId, { modelId: o.model.id, rotated: o.rotated, cols: o.cols, rows: o.rows, preset: 'none', offsetMm: undefined })}
           />
         </div>
         <div className="flex flex-col gap-4 xl:col-span-2 print:col-span-3">

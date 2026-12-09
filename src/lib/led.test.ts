@@ -81,10 +81,18 @@ describe('led', () => {
     const brief = { w: 7750, h: 2850 }
     expect(closestFit({ w: 320, h: 160 }, brief)).toEqual({ cols: 24, rows: 18 }) // 7,680 × 2,880
     const opts = sizeOptions(all, find('TD-LED-IN-IMO3216-P1.86'), brief)
-    expect(opts.map((o) => [o.model.id, o.cols, o.rows, o.deviationMm])).toEqual([
-      ['TD-LED-IN-IMO3216-P1.86', 24, 18, { w: -70, h: 30 }],
-      ['TD-LED-IN-IMO250-P1.9', 31, 11, { w: 0, h: -100 }],
+    expect(opts.map((o) => [o.model.id, o.rotated, o.cols, o.rows, o.deviationMm])).toEqual([
+      ['TD-LED-IN-IMO3216-P1.86', false, 24, 18, { w: -70, h: 30 }],
+      ['TD-LED-IN-IMO3216-P1.86', true, 48, 9, { w: -70, h: 30 }],
+      ['TD-LED-IN-IMO250-P1.9', false, 31, 11, { w: 0, h: -100 }],
     ])
+  })
+
+  it('turning 320 × 160 modules 90° fits narrow briefs (Fahrenheit+ exhibition hallway)', () => {
+    const opts = sizeOptions(all, find('TD-LED-IN-IMO3216-P1.25'), { w: 1125, h: 1920 })
+    const rotated = opts.find((o) => o.rotated)!
+    expect([rotated.model.cabinetMm, rotated.cols, rotated.rows, rotated.deviationMm]).toEqual([{ w: 160, h: 320 }, 7, 6, { w: -5, h: 0 }])
+    expect(calcWall(rotated.model, 7, 6, { w: 3000, h: 3000 }).resolution).toEqual({ w: 7 * 128, h: 6 * 256 })
   })
 
   it('formats signed differences', () => {
