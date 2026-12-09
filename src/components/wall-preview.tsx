@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
-import { formatLength, lockAxis, PERSON_MM, snapPosition, wallLabel, type LedModel, type Point, type Unit, type Wall, type WallResult } from '@/lib/led'
+import { deviation, formatDelta, formatLength, lockAxis, PERSON_MM, snapPosition, wallLabel, type LedModel, type Point, type Wall, type WallResult } from '@/lib/led'
 
 export type View = 'blueprint' | 'render'
 
@@ -29,9 +29,8 @@ function Content({ wall, resolution }: { wall: Wall; resolution: string }) {
   )
 }
 
-export function WallPreview({ item, unit, view, onViewChange, showFigure, onShowFigure, showGuide, onShowGuide, showCenterDims, onShowCenterDims, onGrid, onMove, onExport }: {
+export function WallPreview({ item, view, onViewChange, showFigure, onShowFigure, showGuide, onShowGuide, showCenterDims, onShowCenterDims, onGrid, onMove, onExport, onShare, copied }: {
   item: WallItem
-  unit: Unit
   view: View
   onViewChange: (v: View) => void
   showFigure: boolean
@@ -43,6 +42,8 @@ export function WallPreview({ item, unit, view, onViewChange, showFigure, onShow
   onGrid: (patch: { cols?: number; rows?: number }) => void
   onMove: (offsetMm: Point) => void
   onExport: () => void
+  onShare: () => void
+  copied: boolean
 }) {
   const { wall, model, result } = item
   const { cols, rows, wallMm } = wall
@@ -79,8 +80,10 @@ export function WallPreview({ item, unit, view, onViewChange, showFigure, onShow
   const maxY = Math.max(H, sy + screenMm.h) + pad * 0.6
   const dimTop = Math.min(0, sy) - pad * 0.45
   const dimLeft = Math.min(0, sx) - pad * 0.45
-  const len = (mm: number) => formatLength(mm, unit)
+  const len = formatLength
   const resolutionText = `${result.resolution.w} × ${result.resolution.h}`
+  const target = wall.targetMm
+  const off = target && deviation(screenMm, target)
   const label = wallLabel(wall)
 
   const hSeg = (x1: number, x2: number, strong = false) =>
@@ -211,6 +214,10 @@ export function WallPreview({ item, unit, view, onViewChange, showFigure, onShow
         </div>
         <div className="flex items-center gap-2">
           {!result.fitsWall && <Badge variant="warning"><T1Icon.warning />Screen is larger than the wall</Badge>}
+          <Button variant="outline" size="sm" onClick={onShare} className="print:hidden">
+            {copied ? <T1Icon.check className="size-4" /> : <T1Icon.externalLink className="size-4" />}
+            {copied ? 'Link copied' : 'Copy share link'}
+          </Button>
           <Button variant="outline" size="sm" onClick={onExport} className="print:hidden">
             <T1Icon.download className="size-4" />
             Export to PDF
@@ -279,6 +286,21 @@ export function WallPreview({ item, unit, view, onViewChange, showFigure, onShow
               </g>
             )}
 
+            {target && (
+              // Requested size, centered on the screen, so any shortfall or overhang shows at a glance.
+              <rect
+                x={rowCx - target.w / 2}
+                y={sy + screenMm.h / 2 - target.h / 2}
+                width={target.w}
+                height={target.h}
+                className="pointer-events-none fill-none stroke-chart-3"
+                strokeWidth={1.5}
+                strokeDasharray="8 4"
+                vectorEffect="non-scaling-stroke"
+                aria-hidden
+              />
+            )}
+
             {showGuide && (
               <g className="pointer-events-none stroke-info print:hidden" strokeDasharray="6 6" vectorEffect="non-scaling-stroke" aria-hidden>
                 {/* Wall center, always shown; the line the screen snaps to is drawn solid while dragging. */}
@@ -321,6 +343,9 @@ export function WallPreview({ item, unit, view, onViewChange, showFigure, onShow
         </div>
         <p className="t1-num text-body-sm text-muted-foreground">
           {cols} {cols === 1 ? 'column' : 'columns'} × {rows} {rows === 1 ? 'row' : 'rows'} · Resolution: {resolutionText}
+          {target && off && (
+            <> · Requested {len(target.w)} × {len(target.h)} (dashed) · Width {formatDelta(off.w)}, height {formatDelta(off.h)}</>
+          )}
         </p>
       </CardContent>
     </Card>

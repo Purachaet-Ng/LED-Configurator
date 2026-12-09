@@ -1,14 +1,12 @@
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { formatLength, formatNumber, wallLabel, withUnit, type Unit } from '@/lib/led'
+import { deviation, formatDelta, formatLength, formatNumber, wallLabel, withUnit } from '@/lib/led'
 import type { WallItem } from './wall-preview'
 
-const SQFT_PER_M2 = 10.7639
-
-export function SpecSummary({ item, unit }: { item: WallItem; unit: Unit }) {
+export function SpecSummary({ item }: { item: WallItem }) {
   const { wall, model, result } = item
-  const len = (mm: number) => formatLength(mm, unit)
-  const area = unit === 'm' ? `${formatNumber(result.areaM2, 2)} m²` : `${formatNumber(result.areaM2 * SQFT_PER_M2, 2)} ft²`
+  const len = formatLength
+  const area = `${formatNumber(result.areaM2, 2)} m²`
   const groups: [string, [string, string][]][] = [
     ['Display requirements', [
       ['Screen configuration (W × H)', `${wall.cols} × ${wall.rows}`],
@@ -20,6 +18,12 @@ export function SpecSummary({ item, unit }: { item: WallItem; unit: Unit }) {
       ['Wall size (W × H)', `${len(wall.wallMm.w)} × ${len(wall.wallMm.h)}`],
       ['Wall setup', wall.environment === 'indoor' ? 'Indoor' : 'Outdoor'],
       ['Screen size (W × H)', `${len(result.screenMm.w)} × ${len(result.screenMm.h)}`],
+      ...(wall.targetMm
+        ? ([
+            ['Requested size (W × H)', `${len(wall.targetMm.w)} × ${len(wall.targetMm.h)}`],
+            ['Difference (W, H)', (({ w, h }) => `${formatDelta(w)}, ${formatDelta(h)}`)(deviation(result.screenMm, wall.targetMm))],
+          ] as [string, string][])
+        : []),
       ['Screen position (from left, top)', `${len(result.marginMm.x)}, ${len(result.marginMm.y)}`],
       ['Module size (W × H)', `${len(model.cabinetMm.w)} × ${len(model.cabinetMm.h)}`],
       ['Display area', area],
@@ -65,9 +69,9 @@ export function SpecSummary({ item, unit }: { item: WallItem; unit: Unit }) {
 }
 
 /** All walls side by side with totals. Shown only when there is more than one. */
-export function WallsOverview({ items, unit }: { items: WallItem[]; unit: Unit }) {
+export function WallsOverview({ items }: { items: WallItem[] }) {
   if (items.length < 2) return null
-  const len = (mm: number) => formatLength(mm, unit)
+  const len = formatLength
   const sum = (f: (i: WallItem) => number | null) =>
     items.reduce<number | null>((n, i) => (n == null || f(i) == null ? null : n + f(i)!), 0)
   return (

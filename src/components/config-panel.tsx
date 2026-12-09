@@ -6,8 +6,18 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
-import { MAX_WALLS, MM_PER, toUnit, wallLabel, type LedModel, type Point, type ResolutionPreset, type Unit, type Wall } from '@/lib/led'
+import {
+  formatDelta, formatLength, MAX_WALLS, sizeOptions, toM, wallLabel,
+  type LedModel, type Point, type ResolutionPreset, type Size, type Wall,
+} from '@/lib/led'
+
+type SizeOption = ReturnType<typeof sizeOptions>[number]
+
+const sizeKey = (m: LedModel) => `${m.cabinetMm.w}x${m.cabinetMm.h}`
+/** "P2.5 GOB": pitch plus the variant from the series name, so same-pitch modules stay apart. */
+const pitchLabel = (m: LedModel) => `P${m.pitchMm}${m.series.includes('·') ? ` ${m.series.split('·')[1].trim()}` : ''}`
 
 function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
@@ -74,41 +84,50 @@ function Choice<T extends string>({ label, value, options, onChange }: {
 }
 
 export function ConfigPanel({
-  unit, walls, selectedId, model, showSetup, marginMm,
-  onUnit, onSelect, onAdd, onRemove, onWall, onFit, onPreset, onPickModel, onUpload,
+  walls, selectedId, model, models, showSetup, marginMm, screenMm, options,
+  onSelect, onAdd, onRemove, onWall, onFit, onPreset, onUpload, onUseOption,
 }: {
-  unit: Unit
   walls: Wall[]
   selectedId: string
   model: LedModel
+  models: LedModel[]
   /** Show the indoor/outdoor choice; only when the catalog has both. */
   showSetup: boolean
   /** Where the screen sits now: gap from the wall's left and top edges. */
   marginMm: Point
-  onUnit: (u: Unit) => void
+  screenMm: Size
+  /** Closest fit to the requested size for each module size; empty when none is requested. */
+  options: SizeOption[]
+  onUseOption: (o: SizeOption) => void
   onSelect: (id: string) => void
   onAdd: () => void
   onRemove: (id: string) => void
   onWall: (patch: Partial<Wall>) => void
   onFit: () => void
   onPreset: (p: ResolutionPreset) => void
-  onPickModel: () => void
   onUpload: (file: File) => void
 }) {
   const fileId = useId()
   const nameId = useId()
   const selected = walls.find((w) => w.id === selectedId) ?? walls[0]
   const { wallMm } = selected
-  const inUnit = (mm: number) => +toUnit(mm, unit).toFixed(2)
-  const setSize = (axis: 'w' | 'h') => (v: number) => onWall({ wallMm: { ...wallMm, [axis]: v * MM_PER[unit] } })
-  const setPos = (axis: 'x' | 'y') => (v: number) => onWall({ offsetMm: { ...marginMm, [axis]: Math.round(v * MM_PER[unit]) } })
+  const setSize = (axis: 'w' | 'h') => (v: number) => onWall({ wallMm: { ...wallMm, [axis]: v * 1000 } })
+  const target = selected.targetMm
+  const usable = models.filter((m) => m.environment === selected.environment)
+  // One entry per module size, at the pitch nearest the current one, sized to the request (or the current screen).
+  const sizes = sizeOptions(usable, model, target ?? screenMm)
+  const pitches = usable.filter((m) => sizeKey(m) === sizeKey(model))
+  const pickSize = (key: string) => {
+    const o = sizes.find((s) => sizeKey(s.model) === key)
+    if (!o) return
+    // An FHD/UHD preset re-sizes itself for the new module; otherwise keep the screen near the same size.
+    onWall(selected.preset === 'none' ? { modelId: o.model.id, cols: o.cols, rows: o.rows } : { modelId: o.model.id })
+  }
+  const setTarget = (axis: 'w' | 'h') => (v: number) => target && onWall({ targetMm: { ...target, [axis]: v * 1000 } })
+  const setPos = (axis: 'x' | 'y') => (v: number) => onWall({ offsetMm: { ...marginMm, [axis]: Math.round(v * 1000) } })
 
   return (
     <div className="flex flex-col gap-4">
-      <Section title="Unit">
-        <Choice label="Unit" value={unit} onChange={onUnit} options={[{ value: 'm', label: 'Meter' }, { value: 'ft', label: 'Feet' }]} />
-      </Section>
-
       <Section
         title="Walls"
         action={
@@ -134,7 +153,7 @@ export function ConfigPanel({
                 >
                   <span className="truncate text-label-sm">{wallLabel(w)}</span>
                   <span className="t1-num truncate text-caption-2xs text-muted-foreground">
-                    {inUnit(w.wallMm.w)} × {inUnit(w.wallMm.h)} {unit} · {w.modelId} · {w.cols} × {w.rows}
+                    {toM(w.wallMm.w)} × {toM(w.wallMm.h)} m · {w.modelId} · {w.cols} × {w.rows}
                   </span>
                 </button>
                 <Button variant="ghost" size="icon-sm" aria-label={`Remove ${wallLabel(w)}`} disabled={walls.length === 1} onClick={() => onRemove(w.id)}>
@@ -159,24 +178,69 @@ export function ConfigPanel({
             options={[{ value: 'indoor', label: 'Indoor' }, { value: 'outdoor', label: 'Outdoor' }]}
           />
         )}
-        <Stepper label="Wall width" value={inUnit(wallMm.w)} onChange={setSize('w')} step={0.1} min={0.1} suffix={unit} />
-        <Stepper label="Wall height" value={inUnit(wallMm.h)} onChange={setSize('h')} step={0.1} min={0.1} suffix={unit} />
+        <Stepper label="Wall width" value={toM(wallMm.w)} onChange={setSize('w')} step={0.1} min={0.1} suffix="m" />
+        <Stepper label="Wall height" value={toM(wallMm.h)} onChange={setSize('h')} step={0.1} min={0.1} suffix="m" />
       </Section>
 
       <Section
-        title="Position"
-        action={<Button variant="outline" size="sm" onClick={() => onWall({ offsetMm: undefined })} disabled={!selected.offsetMm}>Center</Button>}
+        title="Requested size"
+        action={
+          target
+            ? <Button variant="ghost" size="sm" onClick={() => onWall({ targetMm: undefined })}>Clear</Button>
+            : <Button variant="outline" size="sm" onClick={() => onWall({ targetMm: screenMm })}>Add</Button>
+        }
       >
-        <Stepper label="From left" value={inUnit(marginMm.x)} onChange={setPos('x')} step={0.1} min={0} suffix={unit} />
-        <Stepper label="From top" value={inUnit(marginMm.y)} onChange={setPos('y')} step={0.1} min={0} suffix={unit} />
-        <p className="text-body-sm text-muted-foreground">Or drag the screen on the blueprint. Hold Shift to move along one axis.</p>
+        {!target ? (
+          <p className="text-body-sm text-muted-foreground">
+            Enter the screen size you need. Modules come in fixed sizes, so the closest fit can be a little over or under.
+          </p>
+        ) : (
+          <>
+            <Stepper label="Width" value={toM(target.w)} onChange={setTarget('w')} step={0.1} min={0.1} suffix="m" />
+            <Stepper label="Height" value={toM(target.h)} onChange={setTarget('h')} step={0.1} min={0.1} suffix="m" />
+            <p className="text-label-section uppercase text-muted-foreground">Closest fit by module size</p>
+            <ul className="flex flex-col gap-2">
+              {options.map((o) => {
+                const active = o.model.id === model.id && o.cols === selected.cols && o.rows === selected.rows
+                return (
+                  <li key={o.model.id} className={cn('flex items-center justify-between gap-3 rounded-lg border p-3', active ? 'border-primary bg-primary-soft' : 'border-border')}>
+                    <div className="min-w-0">
+                      <div className="text-label-sm">Module {o.model.cabinetMm.w} × {o.model.cabinetMm.h} mm · P{o.model.pitchMm}</div>
+                      <div className="t1-num text-body-sm text-muted-foreground">
+                        {o.cols} × {o.rows} = {formatLength(o.screenMm.w)} × {formatLength(o.screenMm.h)}
+                      </div>
+                      <div className="t1-num text-body-sm text-muted-foreground">
+                        Width {formatDelta(o.deviationMm.w)} · Height {formatDelta(o.deviationMm.h)}
+                      </div>
+                    </div>
+                    <Button variant="outline" size="sm" disabled={active} onClick={() => onUseOption(o)}>{active ? 'In use' : 'Use'}</Button>
+                  </li>
+                )
+              })}
+            </ul>
+          </>
+        )}
       </Section>
 
       <Section title="Display" action={<Button variant="outline" size="sm" onClick={onFit}>Fit to wall</Button>}>
-        <Field label="Model">
-          <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-label-sm">{model.id}</span>
-            <Button variant="link" size="sm" className="px-0" onClick={onPickModel}>Select model</Button>
+        <Field label="Module">
+          <div className="flex gap-2">
+            <Select value={sizeKey(model)} onValueChange={pickSize}>
+              <SelectTrigger aria-label="Module size" className="min-w-0 flex-1"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {sizes.map(({ model: m }) => (
+                  <SelectItem key={sizeKey(m)} value={sizeKey(m)}>{m.cabinetMm.w} × {m.cabinetMm.h} mm</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select value={model.id} onValueChange={(id) => onWall({ modelId: id })}>
+              <SelectTrigger aria-label="Pixel pitch" className="min-w-0 flex-1"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {pitches.map((m) => (
+                  <SelectItem key={m.id} value={m.id}>{pitchLabel(m)}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
         </Field>
         <Stepper label="Columns" value={selected.cols} onChange={(v) => onWall({ cols: Math.round(v), preset: 'none' })} />
@@ -187,6 +251,15 @@ export function ConfigPanel({
           onChange={onPreset}
           options={[{ value: 'none', label: 'None' }, { value: 'FHD', label: 'FHD' }, { value: 'UHD', label: 'UHD' }]}
         />
+      </Section>
+
+      <Section
+        title="Position"
+        action={<Button variant="outline" size="sm" onClick={() => onWall({ offsetMm: undefined })} disabled={!selected.offsetMm}>Center</Button>}
+      >
+        <Stepper label="From left" value={toM(marginMm.x)} onChange={setPos('x')} step={0.1} min={0} suffix="m" />
+        <Stepper label="From top" value={toM(marginMm.y)} onChange={setPos('y')} step={0.1} min={0} suffix="m" />
+        <p className="text-body-sm text-muted-foreground">Or drag the screen on the blueprint. Hold Shift to move along one axis.</p>
       </Section>
 
       <Section title="Content">

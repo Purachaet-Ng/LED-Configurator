@@ -1,5 +1,4 @@
 export type Environment = 'indoor' | 'outdoor'
-export type Unit = 'm' | 'ft'
 export type ResolutionPreset = 'none' | 'FHD' | 'UHD'
 export type ContentType = 'sample' | 'none' | 'custom'
 
@@ -37,6 +36,8 @@ export interface Wall {
   upload?: Upload
   /** Screen top-left from the wall's top-left corner. Centered when unset. */
   offsetMm?: Point
+  /** Screen size the customer asked for. Modules rarely land on it exactly. */
+  targetMm?: Size
 }
 
 // ponytail: fixed planning assumptions; move into each model when real product data needs them.
@@ -116,6 +117,41 @@ export function fitToWall(model: LedModel, wallMm: Size) {
   }
 }
 
+/** Whole modules along each axis that land nearest the target size (a little over or under). */
+export function closestFit(cabinetMm: Size, targetMm: Size) {
+  return {
+    cols: Math.max(1, Math.round(targetMm.w / cabinetMm.w)),
+    rows: Math.max(1, Math.round(targetMm.h / cabinetMm.h)),
+  }
+}
+
+/** Screen minus target, mm per axis: positive is over, negative is short. */
+export const deviation = (screenMm: Size, targetMm: Size): Size => ({ w: screenMm.w - targetMm.w, h: screenMm.h - targetMm.h })
+
+/**
+ * Closest fit to the target for each module size in the catalog. Within a size it keeps the
+ * pitch nearest the current model, so switching size does not jump to a very different pitch.
+ */
+export function sizeOptions(models: LedModel[], current: LedModel, targetMm: Size) {
+  const bySize = new Map<string, LedModel>()
+  for (const m of models) {
+    const key = `${m.cabinetMm.w}x${m.cabinetMm.h}`
+    const best = bySize.get(key)
+    if (!best || Math.abs(m.pitchMm - current.pitchMm) < Math.abs(best.pitchMm - current.pitchMm)) bySize.set(key, m)
+  }
+  return [...bySize.values()].map((model) => {
+    const fit = closestFit(model.cabinetMm, targetMm)
+    const screenMm = { w: fit.cols * model.cabinetMm.w, h: fit.rows * model.cabinetMm.h }
+    return { model, ...fit, screenMm, deviationMm: deviation(screenMm, targetMm) }
+  })
+}
+
+/** Signed difference in mm: "+30 mm", "−70 mm". */
+export function formatDelta(mm: number) {
+  const v = Math.round(mm)
+  return v === 0 ? '0 mm' : `${v > 0 ? '+' : '−'}${formatNumber(Math.abs(v))} mm`
+}
+
 /** Fewest modules that reach the preset resolution. */
 export function colsRowsForResolution(model: LedModel, preset: Exclude<ResolutionPreset, 'none'>) {
   const px = PRESET_PX[preset]
@@ -139,14 +175,11 @@ export function patchWall(wall: Wall, patch: Partial<Wall>, models: LedModel[]):
   return next
 }
 
-export const MM_PER: Record<Unit, number> = { m: 1000, ft: 304.8 }
+/** mm → m, rounded to cm, for inputs. */
+export const toM = (mm: number) => +(mm / 1000).toFixed(2)
 
-export function toUnit(mm: number, unit: Unit) {
-  return mm / MM_PER[unit]
-}
-
-export function formatLength(mm: number, unit: Unit) {
-  return `${toUnit(mm, unit).toFixed(2)} ${unit}`
+export function formatLength(mm: number) {
+  return `${(mm / 1000).toFixed(2)} m`
 }
 
 export function formatNumber(n: number | null | undefined, digits = 0) {

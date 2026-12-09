@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import models from '@/data/models.json'
-import { calcWall, colsRowsForResolution, fitToWall, formatLength, patchWall, lockAxis, snapPosition, type LedModel, type Wall } from './led'
+import { calcWall, closestFit, colsRowsForResolution, fitToWall, formatDelta, formatLength, patchWall, lockAxis, sizeOptions, snapPosition, type LedModel, type Wall } from './led'
 
 const all = models as LedModel[]
 const find = (id: string) => all.find((m) => m.id === id)!
@@ -77,9 +77,24 @@ describe('led', () => {
     expect(lockAxis({ x: 130, y: 600 }, start)).toEqual({ x: 100, y: 600 })
   })
 
+  it('closest fit to a brief can land over or under (Fahrenheit+ main entrance)', () => {
+    const brief = { w: 7750, h: 2850 }
+    expect(closestFit({ w: 320, h: 160 }, brief)).toEqual({ cols: 24, rows: 18 }) // 7,680 × 2,880
+    const opts = sizeOptions(all, find('TD-LED-IN-IMO3216-P1.86'), brief)
+    expect(opts.map((o) => [o.model.id, o.cols, o.rows, o.deviationMm])).toEqual([
+      ['TD-LED-IN-IMO3216-P1.86', 24, 18, { w: -70, h: 30 }],
+      ['TD-LED-IN-IMO250-P1.9', 31, 11, { w: 0, h: -100 }],
+    ])
+  })
+
+  it('formats signed differences', () => {
+    expect(formatDelta(-70)).toBe('−70 mm')
+    expect(formatDelta(30)).toBe('+30 mm')
+    expect(formatDelta(0.2)).toBe('0 mm')
+  })
+
   it('formats lengths', () => {
-    expect(formatLength(600, 'm')).toBe('0.60 m')
-    expect(formatLength(3048, 'ft')).toBe('10.00 ft')
+    expect(formatLength(600)).toBe('0.60 m')
   })
 })
 

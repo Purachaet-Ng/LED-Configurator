@@ -1,14 +1,14 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import catalog from '@/data/models.json'
 import { AppShell } from '@/components/app-shell'
 import { ConfigPanel } from '@/components/config-panel'
-import { ModelPicker } from '@/components/model-picker'
 import { SpecSummary, WallsOverview } from '@/components/spec-summary'
 import { WallPreview, type View, type WallItem } from '@/components/wall-preview'
 import {
-  calcWall, colsRowsForResolution, fitToWall, MAX_WALLS, patchWall,
-  type LedModel, type ResolutionPreset, type Unit, type Wall,
+  calcWall, colsRowsForResolution, fitToWall, MAX_WALLS, patchWall, sizeOptions,
+  type LedModel, type ResolutionPreset, type Wall,
 } from '@/lib/led'
+import { decodeState, encodeState } from '@/lib/share'
 
 const models = catalog as LedModel[]
 const byId = (id: string) => models.find((m) => m.id === id) ?? models[0]
@@ -25,16 +25,55 @@ const FIRST_WALL: Wall = {
   content: 'sample',
 }
 
+const STORE_KEY = 'led-configurator'
+const SHARE_PREFIX = '#s='
+
+/** A share link wins, then the copy this browser saved last time, then a fresh wall. */
+function loadInitial(): Wall[] {
+  const fromLink = location.hash.startsWith(SHARE_PREFIX) ? decodeState(location.hash.slice(SHARE_PREFIX.length), models) : null
+  let fromStore: Wall[] | null = null
+  try {
+    fromStore = decodeState(localStorage.getItem(STORE_KEY) ?? '', models)
+  } catch {
+    // storage blocked: start fresh
+  }
+  return fromLink ?? fromStore ?? [FIRST_WALL]
+}
+
 export default function App() {
-  const [unit, setUnit] = useState<Unit>('m')
-  const [walls, setWalls] = useState<Wall[]>([FIRST_WALL])
-  const [selectedId, setSelectedId] = useState(FIRST_WALL.id)
+  const [start] = useState(loadInitial)
+  const [walls, setWalls] = useState<Wall[]>(start)
+  const [selectedId, setSelectedId] = useState(start[0].id)
+  const [copied, setCopied] = useState(false)
   const [view, setView] = useState<View>('blueprint')
   const [showFigure, setShowFigure] = useState(true)
   const [showGuide, setShowGuide] = useState(true)
   const [showCenterDims, setShowCenterDims] = useState(false)
-  const [pickerOpen, setPickerOpen] = useState(false)
-  const nextId = useRef(1)
+  const nextId = useRef(start.length)
+
+  // Keep the browser's copy current. Drop a loaded share link from the address bar so a reload
+  // shows the latest edits, not the link's original state.
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORE_KEY, encodeState(walls))
+    } catch {
+      // storage full or blocked: the share link still works
+    }
+  }, [walls])
+  useEffect(() => {
+    if (location.hash.startsWith(SHARE_PREFIX)) history.replaceState(null, '', location.pathname + location.search)
+  }, [])
+
+  const share = async () => {
+    const url = `${location.origin}${location.pathname}${SHARE_PREFIX}${encodeState(walls)}`
+    try {
+      await navigator.clipboard.writeText(url)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      window.prompt('Copy this link', url)
+    }
+  }
 
   const items: WallItem[] = useMemo(
     () =>
@@ -87,34 +126,33 @@ export default function App() {
         <>
           <span>Catalog: iMore modules ({models.length} models)</span>
           <span>Walls: {walls.length}</span>
-          <span>Units: {unit === 'm' ? 'meters' : 'feet'}</span>
         </>
       }
     >
       <div className="grid gap-4 xl:grid-cols-3">
         <div className="print:hidden">
           <ConfigPanel
-            unit={unit}
             walls={walls}
             selectedId={selId}
             model={selected.model}
+            models={models}
             showSetup={new Set(models.map((m) => m.environment)).size > 1}
             marginMm={selected.result.marginMm}
-            onUnit={setUnit}
+            screenMm={selected.result.screenMm}
             onSelect={setSelectedId}
             onAdd={addWall}
             onRemove={removeWall}
             onWall={(p) => patch(selId, p)}
             onFit={() => patch(selId, { preset: 'none', offsetMm: undefined, ...fitToWall(selected.model, selected.wall.wallMm) })}
             onPreset={setPreset}
-            onPickModel={() => setPickerOpen(true)}
             onUpload={upload}
+            options={selected.wall.targetMm ? sizeOptions(models, selected.model, selected.wall.targetMm) : []}
+            onUseOption={(o) => patch(selId, { modelId: o.model.id, cols: o.cols, rows: o.rows, preset: 'none', offsetMm: undefined })}
           />
         </div>
         <div className="flex flex-col gap-4 xl:col-span-2 print:col-span-3">
           <WallPreview
             item={selected}
-            unit={unit}
             view={view}
             onViewChange={setView}
             showFigure={showFigure}
@@ -126,25 +164,14 @@ export default function App() {
             onGrid={(p) => patch(selId, { ...p, preset: 'none' })}
             onMove={(offsetMm) => patch(selId, { offsetMm })}
             onExport={() => window.print()}
+            onShare={share}
+            copied={copied}
           />
-          <SpecSummary item={selected} unit={unit} />
-          <WallsOverview items={items} unit={unit} />
+          <SpecSummary item={selected} />
+          <WallsOverview items={items} />
         </div>
       </div>
 
-      {pickerOpen && (
-        <ModelPicker
-          open
-          onOpenChange={setPickerOpen}
-          models={models}
-          environment={selected.wall.environment}
-          value={selected.wall.modelId}
-          onChoose={(id) => {
-            patch(selId, { modelId: id })
-            setPickerOpen(false)
-          }}
-        />
-      )}
     </AppShell>
   )
 }
