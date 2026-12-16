@@ -171,7 +171,6 @@ export function useCollab(walls: Wall[], setWalls: Dispatch<SetStateAction<Wall[
     const id = roomFromHash(location.hash) ?? newRoomId()
     history.replaceState(null, '', `${location.pathname}${location.search}${ROOM_PREFIX}${id}`)
     setRoom(id)
-    return `${location.origin}${location.pathname}${ROOM_PREFIX}${id}`
   }, [])
 
   const leave = useCallback(() => {

@@ -3,6 +3,7 @@ import catalog from '@/data/models.json'
 import { Users } from 'lucide-react'
 import { T1Icon } from '@rdthunderthailand/thunderone-theme/icons'
 import { AppShell } from '@/components/app-shell'
+import { CollabDialog, type Everyone } from '@/components/collab-dialog'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ConfigPanel } from '@/components/config-panel'
@@ -71,18 +72,8 @@ export default function App() {
   }, [])
 
   const collab = useCollab(walls, setWalls, models, selectedId)
-  const [roomCopied, setRoomCopied] = useState(false)
-  const toggleCollab = async () => {
-    if (collab.room) return collab.leave()
-    const url = collab.start()
-    try {
-      await navigator.clipboard.writeText(url)
-      setRoomCopied(true)
-      setTimeout(() => setRoomCopied(false), 2000)
-    } catch {
-      window.prompt('Send this link to collaborate', url)
-    }
-  }
+  const [showCollab, setShowCollab] = useState(false)
+  const everyone: Everyone[] = [{ ...collab.me, wallId: selectedId, you: true }, ...collab.people.map((p) => ({ ...p, you: false }))]
 
   const share = async () => {
     const url = `${location.origin}${location.pathname}${SHARE_PREFIX}${encodeState(walls)}`
@@ -146,7 +137,7 @@ export default function App() {
         <>
           {collab.room && (
             <ul aria-label="People online" className="flex items-center gap-1">
-              {[{ ...collab.me, wallId: selId as string | null, you: true }, ...collab.people.map((p) => ({ ...p, you: false }))].map((p) => {
+              {everyone.map((p) => {
                 const wall = walls.find((w) => w.id === p.wallId)
                 return (
                   <li key={p.id} className="flex items-center gap-1.5 rounded-full bg-muted px-2 py-1 text-caption-2xs" title={wall ? `${p.name} is on ${wallLabel(wall)}` : p.name}>
@@ -158,9 +149,9 @@ export default function App() {
             </ul>
           )}
           {COLLAB_AVAILABLE && (
-            <Button variant={collab.room ? 'secondary' : 'ghost'} size="sm" onClick={toggleCollab}>
+            <Button variant={collab.room ? 'secondary' : 'ghost'} size="sm" onClick={() => setShowCollab(true)}>
               <Users className="size-4" />
-              {collab.room ? `Live · ${collab.peers + 1} online (leave)` : roomCopied ? 'Link copied' : 'Collaborate'}
+              {collab.room ? `Live · ${everyone.length} online` : 'Collaborate'}
             </Button>
           )}
           <Button variant="ghost" size="sm" onClick={() => setShowIntro(true)}>
@@ -176,6 +167,7 @@ export default function App() {
         </>
       }
     >
+      <CollabDialog open={showCollab} onOpenChange={setShowCollab} room={collab.room} everyone={everyone} walls={walls} onCreate={collab.start} onLeave={collab.leave} />
       <Dialog open={showIntro} onOpenChange={setShowIntro}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
