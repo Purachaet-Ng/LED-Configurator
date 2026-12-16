@@ -10,7 +10,7 @@ import { wallLabel, type Wall } from '@/lib/led'
 export interface Everyone extends Person { you: boolean }
 
 /** Create a live room, copy its link, see who is in it, leave. */
-export function CollabDialog({ open, onOpenChange, room, everyone, walls, onCreate, onLeave }: {
+export function CollabDialog({ open, onOpenChange, room, everyone, walls, onCreate, onJoin, onLeave }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   /** Room id, or null when not in a room. */
@@ -19,10 +19,14 @@ export function CollabDialog({ open, onOpenChange, room, everyone, walls, onCrea
   everyone: Everyone[]
   walls: Wall[]
   onCreate: () => void
+  /** Join the room in a pasted link or id; false when it is not one. */
+  onJoin: (text: string) => boolean
   onLeave: () => void
 }) {
   const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
   const input = useRef<HTMLInputElement>(null)
+  const [joinText, setJoinText] = useState('')
+  const [joinError, setJoinError] = useState(false)
   const link = room ? `${location.origin}${location.pathname}${ROOM_PREFIX}${room}` : ''
 
   useEffect(() => {
@@ -39,6 +43,12 @@ export function CollabDialog({ open, onOpenChange, room, everyone, walls, onCrea
       input.current?.select() // clipboard blocked: leave the link selected for Ctrl+C
       setCopy('failed')
     }
+  }
+
+  const join = () => {
+    const ok = onJoin(joinText)
+    setJoinError(!ok)
+    if (ok) setJoinText('')
   }
 
   return (
@@ -86,9 +96,27 @@ export function CollabDialog({ open, onOpenChange, room, everyone, walls, onCrea
             </div>
           </div>
         ) : (
-          <p className="text-body-sm text-muted-foreground">
-            Creating a room gives you a link to send. Nothing is shared until someone opens it, and you can leave at any time.
-          </p>
+          <div className="flex flex-col gap-4">
+            <p className="text-body-sm text-muted-foreground">
+              Creating a room gives you a link to send. Nothing is shared until someone opens it, and you can leave at any time.
+            </p>
+            <div className="flex flex-col gap-2 border-t border-border pt-4">
+              <Label htmlFor="join-link" className="text-label-sm">Have a room link?</Label>
+              <form
+                className="flex items-center gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  join()
+                }}
+              >
+                <Input id="join-link" value={joinText} placeholder="Paste the link here" aria-invalid={joinError} aria-describedby="join-hint" onChange={(e) => { setJoinText(e.target.value); setJoinError(false) }} />
+                <Button type="submit" variant="outline" disabled={!joinText.trim()} className="shrink-0">Join</Button>
+              </form>
+              <p id="join-hint" role="status" className={joinError ? 'text-body-sm text-destructive' : 'text-body-sm text-muted-foreground'}>
+                {joinError ? 'That does not look like a room link. Ask for the link again.' : 'Joining replaces the walls on your screen with the room’s.'}
+              </p>
+            </div>
+          </div>
         )}
 
         <DialogFooter>

@@ -13,6 +13,13 @@ const supabase = COLLAB_AVAILABLE ? createClient(URL!, KEY!) : null
 export const newRoomId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 10)
 export const roomFromHash = (hash: string) => (hash.startsWith(ROOM_PREFIX) && /^[a-z0-9]{6,32}$/.test(hash.slice(ROOM_PREFIX.length)) ? hash.slice(ROOM_PREFIX.length) : null)
 
+/** A room id from a pasted link (`…#room=abc123`) or the bare id; null when it is neither. */
+export function parseRoom(text: string): string | null {
+  const t = text.trim()
+  const id = /#room=([A-Za-z0-9]{6,32})\s*$/.exec(t)?.[1] ?? (/^[A-Za-z0-9]{6,32}$/.test(t) ? t : null)
+  return id ? id.toLowerCase() : null
+}
+
 /** One theme chart color per person. Full class names so Tailwind keeps them. */
 export const PEOPLE_COLORS = [
   { dot: 'bg-chart-1', ring: 'ring-chart-1', fill: 'fill-chart-1', text: 'text-chart-1' },
@@ -173,10 +180,19 @@ export function useCollab(walls: Wall[], setWalls: Dispatch<SetStateAction<Wall[
     setRoom(id)
   }, [])
 
+  /** Join the room in a pasted link or id. False when the text is not one. */
+  const join = useCallback((text: string) => {
+    const id = parseRoom(text)
+    if (!id) return false
+    history.replaceState(null, '', `${location.pathname}${location.search}${ROOM_PREFIX}${id}`)
+    setRoom(id)
+    return true
+  }, [])
+
   const leave = useCallback(() => {
     history.replaceState(null, '', location.pathname + location.search)
     setRoom(null)
   }, [])
 
-  return { room, peers: people.length, people, cursors, me: self, sendCursor, start, leave }
+  return { room, peers: people.length, people, cursors, me: self, sendCursor, start, join, leave }
 }

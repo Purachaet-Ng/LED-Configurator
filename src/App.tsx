@@ -167,7 +167,7 @@ export default function App() {
         </>
       }
     >
-      <CollabDialog open={showCollab} onOpenChange={setShowCollab} room={collab.room} everyone={everyone} walls={walls} onCreate={collab.start} onLeave={collab.leave} />
+      <CollabDialog open={showCollab} onOpenChange={setShowCollab} room={collab.room} everyone={everyone} walls={walls} onCreate={collab.start} onJoin={collab.join} onLeave={collab.leave} />
       <Dialog open={showIntro} onOpenChange={setShowIntro}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
