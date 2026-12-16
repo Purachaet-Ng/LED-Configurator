@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@rdthunderthailand/thunderone-theme": "file:vendor/rdthunderthailand-thunderone-theme-1.0.0.tgz",
+    "@supabase/supabase-js": "^2.120.1",
     "@tailwindcss/vite": "^4.3.5",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

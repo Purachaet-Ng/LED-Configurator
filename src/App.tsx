@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import catalog from '@/data/models.json'
+import { Users } from 'lucide-react'
 import { T1Icon } from '@rdthunderthailand/thunderone-theme/icons'
 import { AppShell } from '@/components/app-shell'
 import { Button } from '@/components/ui/button'
@@ -12,6 +13,7 @@ import {
   type LedModel, type ResolutionPreset, type Wall,
 } from '@/lib/led'
 import { decodeState, encodeState } from '@/lib/share'
+import { COLLAB_AVAILABLE, useCollab } from '@/lib/collab'
 
 const models = catalog as LedModel[]
 const byId = (id: string) => models.find((m) => m.id === id) ?? models[0]
@@ -68,6 +70,20 @@ export default function App() {
   useEffect(() => {
     if (location.hash.startsWith(SHARE_PREFIX)) history.replaceState(null, '', location.pathname + location.search)
   }, [])
+
+  const collab = useCollab(walls, setWalls, models)
+  const [roomCopied, setRoomCopied] = useState(false)
+  const toggleCollab = async () => {
+    if (collab.room) return collab.leave()
+    const url = collab.start()
+    try {
+      await navigator.clipboard.writeText(url)
+      setRoomCopied(true)
+      setTimeout(() => setRoomCopied(false), 2000)
+    } catch {
+      window.prompt('Send this link to collaborate', url)
+    }
+  }
 
   const share = async () => {
     const url = `${location.origin}${location.pathname}${SHARE_PREFIX}${encodeState(walls)}`
@@ -128,10 +144,18 @@ export default function App() {
     <AppShell
       subtitle="Size LED video walls: dimensions, resolution, power and heat"
       actions={
-        <Button variant="ghost" size="sm" onClick={() => setShowIntro(true)}>
-          <T1Icon.help className="size-4" />
-          How it works
-        </Button>
+        <>
+          {COLLAB_AVAILABLE && (
+            <Button variant={collab.room ? 'secondary' : 'ghost'} size="sm" onClick={toggleCollab}>
+              <Users className="size-4" />
+              {collab.room ? `Live · ${collab.peers + 1} online (leave)` : roomCopied ? 'Link copied' : 'Collaborate'}
+            </Button>
+          )}
+          <Button variant="ghost" size="sm" onClick={() => setShowIntro(true)}>
+            <T1Icon.help className="size-4" />
+            How it works
+          </Button>
+        </>
       }
       status={
         <>
