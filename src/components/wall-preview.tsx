@@ -331,10 +331,11 @@ export function WallPreview({ item, view, onViewChange, showFigure, onShowFigure
             )}
 
             {target && (
-              // Requested size, centered on the screen, so any shortfall or overhang shows at a glance.
+              // Requested size, from the screen's top-left corner: it stays put while the bottom-right handle
+              // resizes the screen, so the handle can be dragged to meet the dashed corner.
               <rect
-                x={rowCx - target.w / 2}
-                y={sy + screenMm.h / 2 - target.h / 2}
+                x={sx}
+                y={sy}
                 width={target.w}
                 height={target.h}
                 className="pointer-events-none fill-none stroke-chart-3"
