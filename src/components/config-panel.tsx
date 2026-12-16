@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
+import { PEOPLE_COLORS, type Person } from '@/lib/collab'
 import {
   formatDelta, formatLength, MAX_WALLS, orient, sizeOptions, toM, wallLabel,
   type LedModel, type Point, type ResolutionPreset, type Size, type Wall,
@@ -84,11 +85,13 @@ function Choice<T extends string>({ label, value, options, onChange }: {
 }
 
 export function ConfigPanel({
-  walls, selectedId, model, models, showSetup, marginMm, screenMm, options,
+  walls, selectedId, people, model, models, showSetup, marginMm, screenMm, options,
   onSelect, onAdd, onRemove, onWall, onFit, onPreset, onUpload, onUseOption,
 }: {
   walls: Wall[]
   selectedId: string
+  /** Others in the room and the wall each one is on. */
+  people: Person[]
   model: LedModel
   models: LedModel[]
   /** Show the indoor/outdoor choice; only when the catalog has both. */
@@ -141,6 +144,7 @@ export function ConfigPanel({
         <ul aria-label="Walls" className="flex flex-col gap-1">
           {walls.map((w) => {
             const active = w.id === selected.id
+            const here = people.filter((p) => p.wallId === w.id)
             return (
               <li key={w.id} className="flex items-center gap-1">
                 <button
@@ -150,9 +154,18 @@ export function ConfigPanel({
                   className={cn(
                     'flex min-w-0 flex-1 flex-col rounded-lg px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring',
                     active ? 'bg-primary-soft text-primary' : 'hover:bg-muted',
+                    here.length > 0 && `ring-2 ${PEOPLE_COLORS[here[0].color].ring}`,
                   )}
                 >
-                  <span className="truncate text-label-sm">{wallLabel(w)}</span>
+                  <span className="flex items-center gap-2">
+                    <span className="truncate text-label-sm">{wallLabel(w)}</span>
+                    {here.map((p) => (
+                      <span key={p.id} className="flex shrink-0 items-center gap-1 text-caption-2xs text-muted-foreground" title={`${p.name} is editing this wall`}>
+                        <span className={cn('size-2 rounded-full', PEOPLE_COLORS[p.color].dot)} />
+                        {p.name}
+                      </span>
+                    ))}
+                  </span>
                   <span className="t1-num truncate text-caption-2xs text-muted-foreground">
                     {toM(w.wallMm.w)} × {toM(w.wallMm.h)} m · {w.modelId} · {w.cols} × {w.rows}
                   </span>
