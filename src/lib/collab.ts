@@ -8,7 +8,7 @@ const KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 export const COLLAB_AVAILABLE = Boolean(URL && KEY)
 
 export const ROOM_PREFIX = '#room='
-const supabase = COLLAB_AVAILABLE ? createClient(URL!, KEY!) : null
+export const supabase = COLLAB_AVAILABLE ? createClient(URL!, KEY!) : null
 
 export const newRoomId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 10)
 export const roomFromHash = (hash: string) => (hash.startsWith(ROOM_PREFIX) && /^[a-z0-9]{6,32}$/.test(hash.slice(ROOM_PREFIX.length)) ? hash.slice(ROOM_PREFIX.length) : null)
@@ -36,7 +36,7 @@ const NAME_KEY = 'led-collab-name'
 const CURSOR_MS = 50 // at most 20 cursor updates a second
 const CURSOR_STALE_MS = 5000
 
-function me() {
+export function me() {
   let name = ''
   try {
     name = localStorage.getItem(NAME_KEY) ?? ''
