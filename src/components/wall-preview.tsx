@@ -7,6 +7,7 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
+import { PEOPLE_COLORS, type Cursor, type Person } from '@/lib/collab'
 import { deviation, formatDelta, formatLength, lockAxis, PERSON_MM, snapPosition, wallLabel, type LedModel, type Point, type Wall, type WallResult } from '@/lib/led'
 
 export type View = 'blueprint' | 'render'
@@ -29,7 +30,7 @@ function Content({ wall, resolution }: { wall: Wall; resolution: string }) {
   )
 }
 
-export function WallPreview({ item, view, onViewChange, showFigure, onShowFigure, showGuide, onShowGuide, showCenterDims, onShowCenterDims, onGrid, onMove, onExport, onShare, copied }: {
+export function WallPreview({ item, view, onViewChange, showFigure, onShowFigure, showGuide, onShowGuide, showCenterDims, onShowCenterDims, onGrid, onMove, cursors, people, onCursor, onExport, onShare, copied }: {
   item: WallItem
   view: View
   onViewChange: (v: View) => void
@@ -41,6 +42,11 @@ export function WallPreview({ item, view, onViewChange, showFigure, onShowFigure
   onShowCenterDims: (show: boolean) => void
   onGrid: (patch: { cols?: number; rows?: number }) => void
   onMove: (offsetMm: Point) => void
+  /** Other people's pointers (wall mm) and who they are. */
+  cursors: Record<string, Cursor>
+  people: Person[]
+  /** This pointer over the wall, in mm from its top-left; null when it leaves. */
+  onCursor: (p: Point | null) => void
   onExport: () => void
   onShare: () => void
   copied: boolean
@@ -232,6 +238,11 @@ export function WallPreview({ item, view, onViewChange, showFigure, onShowFigure
             role="img"
             aria-label={`${label}: ${model.id}, ${cols} × ${rows} modules, ${len(screenMm.w)} × ${len(screenMm.h)}, on a ${len(W)} × ${len(H)} wall`}
             className="w-full"
+            onPointerMove={(e) => {
+              const p = atPointer(e)
+              onCursor({ x: p.x, y: p.y })
+            }}
+            onPointerLeave={() => onCursor(null)}
           >
             <rect x={0} y={0} width={W} height={H} className="fill-card stroke-border" vectorEffect="non-scaling-stroke" />
 
@@ -326,6 +337,19 @@ export function WallPreview({ item, view, onViewChange, showFigure, onShowFigure
             {vSeg(0, marginMm.y)}
             {vSeg(marginMm.y, marginMm.y + screenMm.h, true)}
             {vSeg(marginMm.y + screenMm.h, H)}
+
+            {/* Other people's pointers on this wall. */}
+            {people.map((p) => {
+              const c = cursors[p.id]
+              if (!c || c.wallId !== wall.id) return null
+              const k = PEOPLE_COLORS[p.color]
+              return (
+                <g key={p.id} transform={`translate(${c.x} ${c.y})`} className="pointer-events-none print:hidden" aria-hidden>
+                  <path d="M0 0 L0 1 L0.28 0.78 L0.45 1.2 L0.6 1.13 L0.43 0.72 L0.8 0.7 Z" transform={`scale(${font * 1.8})`} className={cn(k.fill, 'stroke-card')} strokeWidth={0.06} />
+                  <text x={font * 1.6} y={font * 2.4} fontSize={font} className={cn(k.fill)}>{p.name}</text>
+                </g>
+              )
+            })}
 
             {/* Scale figure, PERSON_MM tall, standing on the wall's bottom edge. */}
             {showFigure && (

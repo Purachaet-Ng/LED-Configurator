@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import catalog from '@/data/models.json'
 import { Users } from 'lucide-react'
 import { T1Icon } from '@rdthunderthailand/thunderone-theme/icons'
@@ -9,11 +9,11 @@ import { ConfigPanel } from '@/components/config-panel'
 import { SpecSummary, WallsOverview } from '@/components/spec-summary'
 import { WallPreview, type View, type WallItem } from '@/components/wall-preview'
 import {
-  calcWall, colsRowsForResolution, fitToWall, MAX_WALLS, orient, patchWall, sizeOptions,
+  calcWall, colsRowsForResolution, fitToWall, MAX_WALLS, orient, patchWall, sizeOptions, wallLabel,
   type LedModel, type ResolutionPreset, type Wall,
 } from '@/lib/led'
 import { decodeState, encodeState } from '@/lib/share'
-import { COLLAB_AVAILABLE, useCollab } from '@/lib/collab'
+import { COLLAB_AVAILABLE, PEOPLE_COLORS, useCollab } from '@/lib/collab'
 
 const models = catalog as LedModel[]
 const byId = (id: string) => models.find((m) => m.id === id) ?? models[0]
@@ -56,7 +56,6 @@ export default function App() {
   const [showFigure, setShowFigure] = useState(true)
   const [showGuide, setShowGuide] = useState(true)
   const [showCenterDims, setShowCenterDims] = useState(false)
-  const nextId = useRef(start.length)
 
   // Keep the browser's copy current. Drop a loaded share link from the address bar so a reload
   // shows the latest edits, not the link's original state.
@@ -71,7 +70,7 @@ export default function App() {
     if (location.hash.startsWith(SHARE_PREFIX)) history.replaceState(null, '', location.pathname + location.search)
   }, [])
 
-  const collab = useCollab(walls, setWalls, models)
+  const collab = useCollab(walls, setWalls, models, selectedId)
   const [roomCopied, setRoomCopied] = useState(false)
   const toggleCollab = async () => {
     if (collab.room) return collab.leave()
@@ -113,7 +112,7 @@ export default function App() {
   // New wall starts as a copy of the selected one, so same-size walls take one click.
   const addWall = () => {
     if (walls.length >= MAX_WALLS) return
-    const id = `w${nextId.current++}`
+    const id = `w${Math.random().toString(36).slice(2, 8)}`
     const used = new Set(walls.map((w) => w.name))
     let n = 1
     while (used.has(`Wall ${n}`)) n++
@@ -145,6 +144,19 @@ export default function App() {
       subtitle="Size LED video walls: dimensions, resolution, power and heat"
       actions={
         <>
+          {collab.room && (
+            <ul aria-label="People online" className="flex items-center gap-1">
+              {[{ ...collab.me, wallId: selId as string | null, you: true }, ...collab.people.map((p) => ({ ...p, you: false }))].map((p) => {
+                const wall = walls.find((w) => w.id === p.wallId)
+                return (
+                  <li key={p.id} className="flex items-center gap-1.5 rounded-full bg-muted px-2 py-1 text-caption-2xs" title={wall ? `${p.name} is on ${wallLabel(wall)}` : p.name}>
+                    <span className={`size-2 rounded-full ${PEOPLE_COLORS[p.color].dot}`} />
+                    <span className="max-w-24 truncate">{p.you ? `${p.name} (you)` : p.name}</span>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
           {COLLAB_AVAILABLE && (
             <Button variant={collab.room ? 'secondary' : 'ghost'} size="sm" onClick={toggleCollab}>
               <Users className="size-4" />
@@ -193,6 +205,7 @@ export default function App() {
             showSetup={new Set(models.map((m) => m.environment)).size > 1}
             marginMm={selected.result.marginMm}
             screenMm={selected.result.screenMm}
+            people={collab.people}
             onSelect={setSelectedId}
             onAdd={addWall}
             onRemove={removeWall}
@@ -217,6 +230,9 @@ export default function App() {
             onShowCenterDims={setShowCenterDims}
             onGrid={(p) => patch(selId, { ...p, preset: 'none' })}
             onMove={(offsetMm) => patch(selId, { offsetMm })}
+            cursors={collab.cursors}
+            people={collab.people}
+            onCursor={collab.sendCursor}
             onExport={() => window.print()}
             onShare={share}
             copied={copied}

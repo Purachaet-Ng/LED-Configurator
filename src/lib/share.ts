@@ -26,7 +26,7 @@ const size = (v: unknown, min: number): Size | undefined => {
   return w !== undefined && h !== undefined ? { w, h } : undefined
 }
 
-function readWall(raw: unknown, i: number, models: LedModel[]): Wall | null {
+export function readWall(raw: unknown, i: number, models: LedModel[]): Wall | null {
   if (typeof raw !== 'object' || raw === null) return null
   const r = raw as Record<string, unknown>
   const model = models.find((m) => m.id === r.modelId) ?? models[0]

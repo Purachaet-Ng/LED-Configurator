@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { createClient, type RealtimeChannel } from '@supabase/supabase-js'
-import type { LedModel, Wall } from './led'
-import { decodeState, encodeState } from './share'
+import type { LedModel, Point, Wall } from './led'
+import { applyOps, diffWalls, readFull, wireWall, type WallOp } from './collab-sync'
 
 const URL = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
@@ -13,67 +13,163 @@ const supabase = COLLAB_AVAILABLE ? createClient(URL!, KEY!) : null
 export const newRoomId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 10)
 export const roomFromHash = (hash: string) => (hash.startsWith(ROOM_PREFIX) && /^[a-z0-9]{6,32}$/.test(hash.slice(ROOM_PREFIX.length)) ? hash.slice(ROOM_PREFIX.length) : null)
 
+/** One theme chart color per person. Full class names so Tailwind keeps them. */
+export const PEOPLE_COLORS = [
+  { dot: 'bg-chart-1', ring: 'ring-chart-1', fill: 'fill-chart-1', text: 'text-chart-1' },
+  { dot: 'bg-chart-2', ring: 'ring-chart-2', fill: 'fill-chart-2', text: 'text-chart-2' },
+  { dot: 'bg-chart-3', ring: 'ring-chart-3', fill: 'fill-chart-3', text: 'text-chart-3' },
+  { dot: 'bg-chart-4', ring: 'ring-chart-4', fill: 'fill-chart-4', text: 'text-chart-4' },
+  { dot: 'bg-chart-5', ring: 'ring-chart-5', fill: 'fill-chart-5', text: 'text-chart-5' },
+] as const
+
+export interface Person { id: string; name: string; color: number; wallId: string | null }
+export interface Cursor { id: string; wallId: string; x: number; y: number; at: number }
+
+const NAME_KEY = 'led-collab-name'
+const CURSOR_MS = 50 // at most 20 cursor updates a second
+const CURSOR_STALE_MS = 5000
+
+function me() {
+  let name = ''
+  try {
+    name = localStorage.getItem(NAME_KEY) ?? ''
+    if (!name) localStorage.setItem(NAME_KEY, (name = `Guest ${100 + Math.floor(Math.random() * 900)}`))
+  } catch {
+    name = `Guest ${100 + Math.floor(Math.random() * 900)}`
+  }
+  return { id: crypto.randomUUID(), name, color: Math.floor(Math.random() * PEOPLE_COLORS.length) }
+}
+
+const text = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '')
+
 /**
  * Live co-editing of the walls through Supabase Realtime (Broadcast + Presence, no database tables).
- * Last write wins on the whole wall list. Uploaded files stay on the device that added them.
+ * Edits travel as per-field changes, so people editing different walls or fields never overwrite each other;
+ * the same field edited at once goes to whoever's change arrives last. Uploaded files stay on the device that added them.
  */
-export function useCollab(walls: Wall[], setWalls: (w: Wall[]) => void, models: LedModel[]) {
+export function useCollab(walls: Wall[], setWalls: Dispatch<SetStateAction<Wall[]>>, models: LedModel[], selectedId: string) {
   const [room, setRoom] = useState<string | null>(() => roomFromHash(location.hash))
-  const [peers, setPeers] = useState(0)
+  const [people, setPeople] = useState<Person[]>([])
+  const [cursors, setCursors] = useState<Record<string, Cursor>>({})
+  const [self] = useState(me)
+  const channel = useRef<RealtimeChannel | null>(null)
+  const synced = useRef(false)
+  const [syncedRoom, setSyncedRoom] = useState<string | null>(null) // `synced`, as state so the send effect runs once it flips
   const wallsRef = useRef(walls)
   useEffect(() => {
     wallsRef.current = walls
   }, [walls])
-  const channel = useRef<RealtimeChannel | null>(null)
-  const synced = useRef(false)
-  const lastWire = useRef('')
+  const shared = useRef(walls) // what everyone else knows: local edits are diffed against this
+  const selectedRef = useRef(selectedId)
+  const lastCursor = useRef(0)
+
+  useEffect(() => {
+    selectedRef.current = selectedId
+    const ch = channel.current
+    if (ch) void ch.track({ ...self, wallId: selectedId })
+  }, [selectedId, self])
 
   useEffect(() => {
     if (!supabase || !room) return
-    const self = crypto.randomUUID()
+    const { id } = self
     synced.current = false
-    const ch = supabase.channel(`led:${room}`, { config: { broadcast: { self: false }, presence: { key: self } } })
-    channel.current = ch
-    const apply = (wire: string) => {
-      const next = decodeState(wire, models)
-      if (!next) return
-      lastWire.current = wire
+    shared.current = wallsRef.current
+    const markSynced = () => {
       synced.current = true
-      const mine = new Map(wallsRef.current.map((w) => [w.id, w.upload]))
-      setWalls(next.map((w) => ({ ...w, upload: mine.get(w.id), content: mine.get(w.id) ? 'custom' : w.content })))
+      setSyncedRoom(room)
     }
-    ch.on('broadcast', { event: 'walls' }, ({ payload }) => typeof payload?.wire === 'string' && apply(payload.wire))
-      .on('broadcast', { event: 'hello' }, () => {
-        if (synced.current) ch.send({ type: 'broadcast', event: 'walls', payload: { wire: encodeState(wallsRef.current) } })
+    const ch = supabase.channel(`led:${room}`, { config: { broadcast: { self: false }, presence: { key: id } } })
+    channel.current = ch
+    ch.on('broadcast', { event: 'ops' }, ({ payload }) => {
+      const ops = (payload as { ops?: unknown })?.ops
+      shared.current = applyOps(shared.current, ops, models)
+      setWalls((cur) => applyOps(cur, ops, models))
+    })
+      .on('broadcast', { event: 'full' }, ({ payload }) => {
+        if (synced.current) return // already joined: only ops from now on
+        const next = readFull((payload as { walls?: unknown })?.walls, models)
+        if (!next) return
+        markSynced()
+        shared.current = next
+        setWalls(next)
       })
-      .on('presence', { event: 'sync' }, () => setPeers(Math.max(0, Object.keys(ch.presenceState()).length - 1)))
+      .on('broadcast', { event: 'hello' }, () => {
+        if (synced.current) void ch.send({ type: 'broadcast', event: 'full', payload: { walls: shared.current.map(wireWall) } })
+      })
+      .on('broadcast', { event: 'cursor' }, ({ payload }) => {
+        const p = payload as { id?: unknown; wallId?: unknown; x?: unknown; y?: unknown }
+        const cid = text(p?.id, 40)
+        if (!cid || cid === id) return
+        if (typeof p.x !== 'number' || typeof p.y !== 'number' || !Number.isFinite(p.x) || !Number.isFinite(p.y)) {
+          return setCursors((c) => (cid in c ? Object.fromEntries(Object.entries(c).filter(([k]) => k !== cid)) : c))
+        }
+        setCursors((c) => ({ ...c, [cid]: { id: cid, wallId: text(p.wallId, 24), x: p.x as number, y: p.y as number, at: Date.now() } }))
+      })
+      .on('presence', { event: 'sync' }, () => {
+        const state = ch.presenceState<Partial<Person>>()
+        const list: Person[] = []
+        for (const [key, metas] of Object.entries(state)) {
+          const m = metas.at(-1)
+          if (key === id || !m) continue
+          list.push({
+            id: key,
+            name: text(m.name, 24) || 'Guest',
+            color: Math.abs(Math.round(Number(m.color)) || 0) % PEOPLE_COLORS.length,
+            wallId: typeof m.wallId === 'string' ? m.wallId.slice(0, 24) : null,
+          })
+        }
+        setPeople(list)
+        setCursors((c) => Object.fromEntries(Object.entries(c).filter(([k]) => list.some((p) => p.id === k))))
+      })
       .subscribe(async (status) => {
         if (status !== 'SUBSCRIBED') return
-        await ch.track({ at: Date.now() })
-        ch.send({ type: 'broadcast', event: 'hello', payload: {} })
+        await ch.track({ ...self, wallId: selectedRef.current })
+        void ch.send({ type: 'broadcast', event: 'hello', payload: {} })
         // Nobody answered: this tab starts the room with what it has.
-        setTimeout(() => { synced.current = true }, 1500)
+        setTimeout(markSynced, 1500)
       })
+    const sweep = setInterval(() => {
+      const cutoff = Date.now() - CURSOR_STALE_MS
+      setCursors((c) => (Object.values(c).some((x) => x.at < cutoff) ? Object.fromEntries(Object.entries(c).filter(([, x]) => x.at >= cutoff)) : c))
+    }, 2000)
     return () => {
+      clearInterval(sweep)
       channel.current = null
       void supabase.removeChannel(ch)
-      setPeers(0)
+      setPeople([])
+      setCursors({})
     }
-  }, [room, models, setWalls])
+    // `walls` only seeds `shared` when joining; later changes go through the diff below.
+  }, [room, models, setWalls, self])
 
-  // Send local edits. A state that just arrived from a peer is not sent back.
+  // Send what changed since the last shared state. A state that just arrived from a peer is already in `shared`.
   useEffect(() => {
-    if (!room || !synced.current || !channel.current) return
-    const wire = encodeState(walls)
-    if (wire === lastWire.current) return
-    lastWire.current = wire
-    void channel.current.send({ type: 'broadcast', event: 'walls', payload: { wire } })
-  }, [walls, room])
+    if (!room || !synced.current || !channel.current) {
+      if (!room) shared.current = walls
+      return
+    }
+    const ops: WallOp[] = diffWalls(shared.current, walls)
+    shared.current = applyOps(shared.current, ops, models)
+    if (ops.length) void channel.current.send({ type: 'broadcast', event: 'ops', payload: { ops } })
+  }, [walls, room, models, syncedRoom])
+
+  /** Tell others where the pointer is on the wall, in mm from its top-left corner; null when it leaves. */
+  const sendCursor = useCallback((p: Point | null) => {
+    const ch = channel.current
+    if (!ch) return
+    const now = performance.now()
+    if (p && now - lastCursor.current < CURSOR_MS) return
+    lastCursor.current = now
+    void ch.send({
+      type: 'broadcast',
+      event: 'cursor',
+      payload: { id: self.id, wallId: selectedRef.current, x: p ? Math.round(p.x) : null, y: p ? Math.round(p.y) : null },
+    })
+  }, [self.id])
 
   const start = useCallback(() => {
     const id = roomFromHash(location.hash) ?? newRoomId()
     history.replaceState(null, '', `${location.pathname}${location.search}${ROOM_PREFIX}${id}`)
-    synced.current = true
     setRoom(id)
     return `${location.origin}${location.pathname}${ROOM_PREFIX}${id}`
   }, [])
@@ -83,5 +179,5 @@ export function useCollab(walls: Wall[], setWalls: (w: Wall[]) => void, models: 
     setRoom(null)
   }, [])
 
-  return { room, peers, start, leave }
+  return { room, peers: people.length, people, cursors, me: self, sendCursor, start, leave }
 }
