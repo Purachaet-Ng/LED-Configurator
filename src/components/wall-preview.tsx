@@ -257,7 +257,7 @@ export function WallPreview({ item, view, onViewChange, showFigure, onShowFigure
                 let raw = { x: p.x - grab.current.x, y: p.y - grab.current.y }
                 if (e.shiftKey) raw = lockAxis(raw, origin.current)
                 if (!showGuide) return onMove({ x: Math.round(raw.x), y: Math.round(raw.y) })
-                const s = snapPosition(raw, screenMm, wallMm, big * 0.012)
+                const s = snapPosition(raw, target ?? screenMm, wallMm, big * 0.012) // snap the requested size when there is one: that is the box being placed
                 setSnapped(s.guide)
                 onMove({ x: Math.round(s.pos.x), y: Math.round(s.pos.y) })
               }}
