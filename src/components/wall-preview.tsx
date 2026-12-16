@@ -40,7 +40,7 @@ export function WallPreview({ item, view, onViewChange, showFigure, onShowFigure
   onShowGuide: (show: boolean) => void
   showCenterDims: boolean
   onShowCenterDims: (show: boolean) => void
-  onGrid: (patch: { cols?: number; rows?: number }) => void
+  onGrid: (patch: { cols?: number; rows?: number; offsetMm?: Point }) => void
   onMove: (offsetMm: Point) => void
   /** Other people's pointers (wall mm) and who they are. */
   cursors: Record<string, Cursor>
@@ -76,7 +76,6 @@ export function WallPreview({ item, view, onViewChange, showFigure, onShowFigure
   // The viewBox must not depend on where the screen sits, or the wall shifts while you drag:
   // only a screen larger than the wall (always centered) widens it.
   const r = font * 0.85
-  const gap = font * 0.4
   const rowCx = sx + screenMm.w / 2
   const right = Math.max(W, sx + screenMm.w)
   const personX = right + pad * 0.6
@@ -112,13 +111,8 @@ export function WallPreview({ item, view, onViewChange, showFigure, onShowFigure
     )
 
   // Dimension from the LED center out to a wall edge: a line on the axis `at`, labelled with its length.
-  // The label slides along the line and flips sides until it clears the four +/- handles.
-  const handles: Point[] = [
-    { x: sx - gap - r, y: sy + screenMm.h / 2 },
-    { x: sx + screenMm.w + gap + r, y: sy + screenMm.h / 2 },
-    { x: sx + screenMm.w / 2, y: sy - gap - r },
-    { x: sx + screenMm.w / 2, y: sy + screenMm.h + gap + r },
-  ]
+  // The label slides along the line and flips sides until it clears the resize handle in the bottom-right corner.
+  const handles: Point[] = [{ x: sx + screenMm.w, y: sy + screenMm.h }]
   const hitsHandle = (b: { x1: number; x2: number; y1: number; y2: number }) =>
     handles.some((c) => {
       const dx = Math.max(b.x1 - c.x, 0, c.x - b.x2)
@@ -136,7 +130,7 @@ export function WallPreview({ item, view, onViewChange, showFigure, onShowFigure
       <line x1={horizontal ? c.x : c.x - t} x2={horizontal ? c.x : c.x + t} y1={horizontal ? c.y - t : c.y} y2={horizontal ? c.y + t : c.y} className="stroke-chart-1" vectorEffect="non-scaling-stroke" />
     )
     // Candidate labels, nearest the line first: slide along it, flip sides, then lift off the line, last above or beside the handles.
-    const clear = (horizontal ? screenMm.h : screenMm.w) / 2 + gap + 2 * r - font * 0.3 // lift that clears the handles on the cross axis
+    const clear = (horizontal ? screenMm.h : screenMm.w) / 2 + 2 * r - font * 0.3 // lift that clears the handle on the cross axis
     const spots = [0, font * 0.8, clear].flatMap((lift) =>
       [0.5, 0.3, 0.7, 0.15, 0.85, 0.97, ...(from === 0 ? [-0.3, -0.6] : [1.3, 1.6])].flatMap((f) => { // last two sit just past the wall edge
         const c = from + f * (to - from)
@@ -174,25 +168,28 @@ export function WallPreview({ item, view, onViewChange, showFigure, onShowFigure
     )
   }
 
-  const handle = (cx: number, cy: number, glyph: string, label: string, disabled: boolean, onClick: () => void) => (
-    <g
-      role="button"
-      tabIndex={disabled ? -1 : 0}
-      aria-label={label}
-      aria-disabled={disabled}
-      onClick={() => !disabled && onClick()}
-      onKeyDown={(e) => !disabled && (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onClick())}
-      className={cn('outline-none [&:focus-visible>circle]:stroke-ring', disabled ? 'cursor-not-allowed opacity-40' : 'cursor-pointer')}
-    >
-      <circle cx={cx} cy={cy} r={r} strokeWidth={1.5} vectorEffect="non-scaling-stroke" className={cn('fill-card stroke-border', !disabled && 'hover:fill-muted')} />
-      <text x={cx} y={cy} fontSize={font * 1.1} textAnchor="middle" dominantBaseline="central" className="pointer-events-none fill-foreground select-none">{glyph}</text>
-    </g>
-  )
+  // Corner handle: drag to resize the screen in whole modules. The top-left corner stays put.
+  const resize = useRef<{ grab: Point; origin: Point } | null>(null)
+  const [resizing, setResizing] = useState(false)
   const colY = sy + screenMm.h / 2
-  const colMinus = sx - gap - r
-  const colPlus = sx + screenMm.w + gap + r
-  const rowMinus = sy - gap - r
-  const rowPlus = sy + screenMm.h + gap + r
+  const cornerX = sx + screenMm.w
+  const cornerY = sy + screenMm.h
+  const gridAt = (corner: Point, origin: Point) => ({
+    cols: Math.min(500, Math.max(1, Math.round((corner.x - origin.x) / model.cabinetMm.w))),
+    rows: Math.min(500, Math.max(1, Math.round((corner.y - origin.y) / model.cabinetMm.h))),
+  })
+  // A screen that fits the wall stops at the wall's right and bottom edges; one already too big is not capped.
+  const setGrid = (g: { cols: number; rows: number }, origin: Point) => {
+    const maxCols = result.fitsWall ? Math.max(1, Math.floor((W - origin.x + 0.5) / model.cabinetMm.w)) : 500
+    const maxRows = result.fitsWall ? Math.max(1, Math.floor((H - origin.y + 0.5) / model.cabinetMm.h)) : 500
+    const next = { cols: Math.min(g.cols, maxCols), rows: Math.min(g.rows, maxRows) }
+    if (next.cols !== cols || next.rows !== rows) onGrid({ ...next, offsetMm: { x: Math.round(origin.x), y: Math.round(origin.y) } })
+  }
+  const grip = font * 0.5
+  const endResize = () => {
+    resize.current = null
+    setResizing(false)
+  }
 
   return (
     <Card className="gap-4 py-4">
@@ -237,7 +234,7 @@ export function WallPreview({ item, view, onViewChange, showFigure, onShowFigure
             viewBox={`${minX} ${minY} ${maxX - minX} ${maxY - minY}`}
             role="img"
             aria-label={`${label}: ${model.id}, ${cols} × ${rows} modules, ${len(screenMm.w)} × ${len(screenMm.h)}, on a ${len(W)} × ${len(H)} wall`}
-            className="w-full"
+            className="w-full select-none"
             onPointerMove={(e) => {
               const p = atPointer(e)
               onCursor({ x: p.x, y: p.y })
@@ -290,10 +287,46 @@ export function WallPreview({ item, view, onViewChange, showFigure, onShowFigure
 
             {view === 'blueprint' && (
               <g className="print:hidden">
-                {handle(colMinus, colY, '−', 'Remove column', cols <= 1, () => onGrid({ cols: cols - 1 }))}
-                {handle(colPlus, colY, '+', 'Add column', false, () => onGrid({ cols: cols + 1 }))}
-                {handle(rowCx, rowMinus, '−', 'Remove row', rows <= 1, () => onGrid({ rows: rows - 1 }))}
-                {handle(rowCx, rowPlus, '+', 'Add row', false, () => onGrid({ rows: rows + 1 }))}
+                <g
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Resize screen: ${cols} × ${rows} modules. Drag, or use the arrow keys.`}
+                  className="cursor-nwse-resize touch-none outline-none [&:focus-visible>rect]:stroke-ring"
+                  onPointerDown={(e) => {
+                    e.stopPropagation()
+                    e.currentTarget.setPointerCapture(e.pointerId)
+                    const p = atPointer(e)
+                    resize.current = { grab: { x: p.x - cornerX, y: p.y - cornerY }, origin: { x: sx, y: sy } }
+                    setResizing(true)
+                  }}
+                  onPointerMove={(e) => {
+                    const drag = resize.current
+                    if (!drag) return
+                    const p = atPointer(e)
+                    setGrid(gridAt({ x: p.x - drag.grab.x, y: p.y - drag.grab.y }, drag.origin), drag.origin)
+                  }}
+                  onPointerUp={endResize}
+                  onPointerCancel={endResize}
+                  onKeyDown={(e) => {
+                    const d = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] }[e.key]
+                    if (!d) return
+                    e.preventDefault()
+                    setGrid({ cols: Math.max(1, cols + d[0]), rows: Math.max(1, rows + d[1]) }, { x: sx, y: sy })
+                  }}
+                >
+                  <rect x={cornerX - grip} y={cornerY - grip} width={grip * 2} height={grip * 2} rx={grip * 0.3} strokeWidth={1.5} vectorEffect="non-scaling-stroke" className="fill-card stroke-primary hover:fill-primary-soft" />
+                  <path
+                    d={`M${cornerX - grip * 0.45} ${cornerY + grip * 0.45} L${cornerX + grip * 0.45} ${cornerY - grip * 0.45} M${cornerX - grip * 0.1} ${cornerY + grip * 0.45} L${cornerX + grip * 0.45} ${cornerY - grip * 0.1}`}
+                    className="pointer-events-none stroke-primary"
+                    strokeWidth={1.5}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </g>
+                {resizing && (
+                  <text x={cornerX + grip * 1.4} y={cornerY + grip * 2.4} fontSize={font} paintOrder="stroke" strokeWidth={font * 0.35} className="pointer-events-none fill-primary stroke-card font-semibold" aria-hidden>
+                    {cols} × {rows}
+                  </text>
+                )}
               </g>
             )}
 
