@@ -15,25 +15,15 @@ Catalog: `src/data/models.json`, iMore module-based LEDs (32×16 = 320×160 mm, 
 
 Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (see `.env.example`, and add both in Vercel project env vars). The **Collaborate** button then creates a `#room=…` link; everyone who opens it edits the same walls live and sees how many people are online. Edits merge per wall and per field, so two people changing different walls never overwrite each other (the same field edited at once goes to the later change). Each person gets a color and name: the wall list shows who is on which wall, and their pointer shows live on the blueprint. Uploaded files stay on the device that added them. Without the variables the button is hidden.
 
-## Open from a link (for bots and agents)
+## MCP server (for bots and agents)
 
-Send a link with the sizes in the query string and the page opens with that wall and a screen close to the size asked for. No backend or account needed.
+The deployed site serves a remote MCP server (Streamable HTTP, no login) at `/api/mcp`, e.g. `https://led-configurator.vercel.app/api/mcp`. Add that URL as a custom connector in Claude, or as a remote MCP server in any MCP client.
 
-```
-https://led-configurator.vercel.app/?wall=5x5&screen=2x3
-```
+| Tool | What it does |
+|---|---|
+| `plan_led_screen` | Takes `wall_width`, `wall_height`, `screen_width`, `screen_height` (meters; `unit` can be `cm` or `mm`), optional `environment`, `model_id`, `name`. Returns a link that opens the plan in the configurator, plus the real screen size, difference from the request, module grid, resolution and area. |
+| `list_models` | The catalog: ids, pitch, module size, indoor/outdoor. |
 
-| Param | Meaning | Example |
-|---|---|---|
-| `wall` | Wall width × height (required) | `wall=5x5` |
-| `screen` | Screen width × height wanted | `screen=2x3` |
-| `unit` | `m` (default), `cm` or `mm`, for both sizes | `unit=cm` |
-| `env` | `indoor` or `outdoor` | `env=outdoor` |
-| `model` | A catalog id from `src/data/models.json` | `model=…` |
-| `name` | Wall name, up to 40 characters | `name=Lobby` |
+Example: "I want a 2×3 m screen on a 5×5 m wall" → `plan_led_screen(wall_width=5, wall_height=5, screen_width=2, screen_height=3)`. The screen is rounded to whole modules, so the result states any difference. The server is stateless and reads nothing from Supabase; the link carries the whole plan, like **Copy share link**.
 
-Sizes are width × height; write the separator as `x`. The screen is rounded to whole modules, so the actual size can differ a little from the request (the page shows the difference). Invalid values are ignored: without a valid `wall` the link opens the normal start page, and a bad `screen` keeps the wall with the default screen. Wall and screen must be 0.1–100 m. The parameters are removed from the address bar after load, so a reload keeps the user's later edits.
-
-Example line for a bot prompt:
-
-> When the user asks for an LED screen of A×B meters on a wall of C×D meters, reply with `https://led-configurator.vercel.app/?wall=CxD&screen=AxB` (numbers in meters, width first, no spaces) and say the real size may differ slightly because it uses whole modules.
+Files under `api/` import `src/lib` with `.js` extensions so they run as ESM on Vercel.

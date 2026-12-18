@@ -1,4 +1,4 @@
-import { MAX_WALLS, type ContentType, type LedModel, type ResolutionPreset, type Size, type Wall } from './led'
+import { MAX_WALLS, type ContentType, type LedModel, type ResolutionPreset, type Size, type Wall } from './led.js'
 
 const toBase64Url = (text: string) => {
   let bin = ''
