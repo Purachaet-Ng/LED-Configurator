@@ -14,6 +14,7 @@ import {
   type LedModel, type ResolutionPreset, type Wall,
 } from '@/lib/led'
 import { decodeState, encodeState } from '@/lib/share'
+import { URL_PARAM_KEYS, wallFromParams } from '@/lib/url-params'
 import { COLLAB_AVAILABLE, PEOPLE_COLORS, useCollab } from '@/lib/collab'
 
 const models = catalog as LedModel[]
@@ -43,7 +44,10 @@ function loadInitial(): { walls: Wall[]; fresh: boolean } {
   } catch {
     // storage blocked: start fresh
   }
-  const walls = fromLink ?? fromStore
+  // A link built from query parameters (?wall=5x5&screen=2x3) beats this browser's saved copy.
+  const { walls: fromParams, warnings } = fromLink ? { walls: null, warnings: [] } : wallFromParams(location.search, models)
+  if (warnings.length) console.warn('LED configurator link:', warnings.join('; '))
+  const walls = fromLink ?? fromParams ?? fromStore
   return walls ? { walls, fresh: false } : { walls: [FIRST_WALL], fresh: true }
 }
 
@@ -68,7 +72,13 @@ export default function App() {
     }
   }, [walls])
   useEffect(() => {
-    if (location.hash.startsWith(SHARE_PREFIX)) history.replaceState(null, '', location.pathname + location.search)
+    const q = new URLSearchParams(location.search)
+    const hadParams = URL_PARAM_KEYS.some((k) => q.has(k))
+    URL_PARAM_KEYS.forEach((k) => q.delete(k))
+    const search = q.size ? `?${q}` : ''
+    if (location.hash.startsWith(SHARE_PREFIX) || hadParams) {
+      history.replaceState(null, '', location.pathname + search + (location.hash.startsWith(SHARE_PREFIX) ? '' : location.hash))
+    }
   }, [])
 
   const collab = useCollab(walls, setWalls, models, selectedId)
