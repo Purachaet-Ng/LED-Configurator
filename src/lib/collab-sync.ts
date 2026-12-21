@@ -1,5 +1,5 @@
-import { MAX_WALLS, type LedModel, type Wall } from './led'
-import { readWall } from './share'
+import { MAX_WALLS, type LedModel, type Wall } from './led.js'
+import { readWall } from './share.js'
 
 /** Wall fields that travel between people. `id` and `upload` never do: files stay on the device that added them. */
 const FIELDS = ['name', 'environment', 'wallMm', 'modelId', 'cols', 'rows', 'preset', 'content', 'offsetMm', 'targetMm', 'rotated'] as const

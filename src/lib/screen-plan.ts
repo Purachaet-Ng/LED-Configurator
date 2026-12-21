@@ -10,6 +10,8 @@ export interface PlanInput {
   environment?: Environment
   /** Catalog id. Left out: the best size in the catalog is chosen. */
   modelId?: string
+  /** Keep the pitch of this model when the model is not fixed (a size change should not jump to another pitch). */
+  likeModelId?: string
   name?: string
 }
 
@@ -35,7 +37,8 @@ export function planWall(input: PlanInput, models: LedModel[]): Plan {
     : models
   const wanted = input.modelId ? models.find((m) => m.id === input.modelId) : undefined
   if (input.modelId && !wanted) throw new Error(`Unknown model "${input.modelId}". Use list_models to see valid ids.`)
-  const base = wanted ?? pool[0]
+  const like = input.likeModelId ? pool.find((m) => m.id === input.likeModelId) : undefined
+  const base = wanted ?? like ?? pool[0]
 
   const wall: Wall = {
     id: 'w0',
