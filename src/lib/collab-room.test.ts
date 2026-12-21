@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { parseRoom } from './collab'
+import { parseRoom, roomFromHash } from './collab'
+import { planFromHash } from './share'
 
 describe('parseRoom', () => {
   it('takes a pasted link or the bare id', () => {
@@ -11,5 +12,17 @@ describe('parseRoom', () => {
     expect(parseRoom('hello world')).toBeNull()
     expect(parseRoom('https://example.com/#room=../x')).toBeNull()
     expect(parseRoom('abc')).toBeNull()
+  })
+})
+
+describe('room links that carry a plan', () => {
+  it('reads the room id and the plan', () => {
+    expect(roomFromHash('#room=45a12df6c5&s=eyJ3')).toBe('45a12df6c5')
+    expect(roomFromHash('#room=45a12df6c5')).toBe('45a12df6c5')
+    expect(roomFromHash('#room=45a12df6c5&x=1')).toBeNull()
+    expect(planFromHash('#room=45a12df6c5&s=eyJ3_-')).toBe('eyJ3_-')
+    expect(planFromHash('#s=eyJ3')).toBe('eyJ3')
+    expect(planFromHash('#room=45a12df6c5')).toBeNull()
+    expect(parseRoom('https://x.app/#room=45a12df6c5&s=eyJ3')).toBe('45a12df6c5')
   })
 })

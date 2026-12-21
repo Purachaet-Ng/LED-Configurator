@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import catalog from '../src/data/models.json' with { type: 'json' }
 import { calcWall, orient, type Environment, type LedModel } from '../src/lib/led.js'
 import { encodeState } from '../src/lib/share.js'
+import { randomBytes } from 'node:crypto'
 import { planWall } from '../src/lib/screen-plan.js'
 
 const models = catalog as LedModel[]
@@ -14,7 +15,7 @@ const TOOLS = [
   {
     name: 'plan_led_screen',
     description:
-      'Plan an LED video wall screen and get a link that opens it in the LED configurator. Give the wall size and the screen size wanted (meters by default). The screen is rounded to whole modules, so the real size can differ slightly: the result says by how much.',
+      'Plan an LED video wall screen. Returns `url` (opens the plan in the LED configurator for one person) and `room_url` (a new live collaboration room that opens with the plan: share it so several people edit together; give the user room_url when they want to work with others). Give the wall size and the screen size wanted (meters by default). The screen is rounded to whole modules, so the real size can differ slightly: the result says by how much.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -65,9 +66,14 @@ function planLedScreen(a: Record<string, unknown>, origin: string) {
   )
   const model = orient(models.find((x) => x.id === wall.modelId)!, wall.rotated)
   const r = calcWall(model, wall.cols, wall.rows, wall.wallMm)
-  const url = `${origin}/#s=${encodeState([wall])}`
+  const plan = encodeState([wall])
+  const url = `${origin}/#s=${plan}`
+  // A room is just an id: people who open the same link edit together live. The link also carries the plan, so the first person in starts the room with it.
+  const roomId = randomBytes(5).toString('hex')
+  const roomUrl = `${origin}/#room=${roomId}&s=${plan}`
   const result = {
     url,
+    room_url: roomUrl,
     wall_m: { width: m2(wall.wallMm.w), height: m2(wall.wallMm.h) },
     requested_screen_m: { width: m2(wall.targetMm!.w), height: m2(wall.targetMm!.h) },
     actual_screen_m: { width: m2(r.screenMm.w), height: m2(r.screenMm.h) },
@@ -79,7 +85,7 @@ function planLedScreen(a: Record<string, unknown>, origin: string) {
     area_m2: +r.areaM2.toFixed(2),
     warnings,
   }
-  const text = `Open this link to see and edit the plan: ${url}\n\n${JSON.stringify(result, null, 2)}`
+  const text = `Plan (private copy): ${url}\nLive room (everyone with this link edits together): ${roomUrl}\n\n${JSON.stringify(result, null, 2)}`
   return { content: [{ type: 'text', text }], structuredContent: result }
 }
 

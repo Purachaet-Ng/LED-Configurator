@@ -11,12 +11,13 @@ export const ROOM_PREFIX = '#room='
 const supabase = COLLAB_AVAILABLE ? createClient(URL!, KEY!) : null
 
 export const newRoomId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 10)
-export const roomFromHash = (hash: string) => (hash.startsWith(ROOM_PREFIX) && /^[a-z0-9]{6,32}$/.test(hash.slice(ROOM_PREFIX.length)) ? hash.slice(ROOM_PREFIX.length) : null)
+/** Room id from `#room=<id>`; a plan may follow as `#room=<id>&s=<plan>` (see `planFromHash`). */
+export const roomFromHash = (hash: string) => /^#room=([a-z0-9]{6,32})(?:&s=[\w-]*)?$/.exec(hash)?.[1] ?? null
 
 /** A room id from a pasted link (`…#room=abc123`) or the bare id; null when it is neither. */
 export function parseRoom(text: string): string | null {
   const t = text.trim()
-  const id = /#room=([A-Za-z0-9]{6,32})\s*$/.exec(t)?.[1] ?? (/^[A-Za-z0-9]{6,32}$/.test(t) ? t : null)
+  const id = /#room=([A-Za-z0-9]{6,32})(?:&s=[\w-]*)?\s*$/.exec(t)?.[1] ?? (/^[A-Za-z0-9]{6,32}$/.test(t) ? t : null)
   return id ? id.toLowerCase() : null
 }
 

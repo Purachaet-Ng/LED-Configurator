@@ -62,3 +62,6 @@ export function decodeState(text: string, models: LedModel[]): Wall[] | null {
     return null
   }
 }
+
+/** The plan in a link's hash: `#s=<plan>`, or `#room=<id>&s=<plan>` (a room that opens with this plan). Null when there is none. */
+export const planFromHash = (hash: string) => /^#(?:room=[a-z0-9]{6,32}&)?s=([\w-]+)$/.exec(hash)?.[1] ?? null

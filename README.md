@@ -21,9 +21,9 @@ The deployed site serves a remote MCP server (Streamable HTTP, no login) at `/ap
 
 | Tool | What it does |
 |---|---|
-| `plan_led_screen` | Takes `wall_width`, `wall_height`, `screen_width`, `screen_height` (meters; `unit` can be `cm` or `mm`), optional `environment`, `model_id`, `name`. Returns a link that opens the plan in the configurator, plus the real screen size, difference from the request, module grid, resolution and area. |
+| `plan_led_screen` | Takes `wall_width`, `wall_height`, `screen_width`, `screen_height` (meters; `unit` can be `cm` or `mm`), optional `environment`, `model_id`, `name`. Returns `url` (opens the plan in the configurator) and `room_url` (a new live collaboration room that opens with the plan; needs the Supabase variables above), plus the real screen size, difference from the request, module grid, resolution and area. |
 | `list_models` | The catalog: ids, pitch, module size, indoor/outdoor. |
 
-Example: "I want a 2×3 m screen on a 5×5 m wall" → `plan_led_screen(wall_width=5, wall_height=5, screen_width=2, screen_height=3)`. The screen is rounded to whole modules, so the result states any difference. The server is stateless and reads nothing from Supabase; the link carries the whole plan, like **Copy share link**.
+Example: "I want a 2×3 m screen on a 5×5 m wall" → `plan_led_screen(wall_width=5, wall_height=5, screen_width=2, screen_height=3)`. The screen is rounded to whole modules, so the result states any difference. The server is stateless and never talks to Supabase: a room is only a random id, and `room_url` (`#room=<id>&s=<plan>`) also carries the plan, so the first person to open it starts the room with that plan. Later joiners get the live state from whoever is online; the plan is dropped from the address bar after load. If everyone leaves, the room is empty and the next opener starts it again from the plan in the link.
 
 Files under `api/` import `src/lib` with `.js` extensions so they run as ESM on Vercel.

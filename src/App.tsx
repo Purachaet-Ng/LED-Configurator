@@ -13,7 +13,7 @@ import {
   calcWall, colsRowsForResolution, fitToWall, MAX_WALLS, orient, patchWall, sizeOptions, wallLabel,
   type LedModel, type ResolutionPreset, type Wall,
 } from '@/lib/led'
-import { decodeState, encodeState } from '@/lib/share'
+import { decodeState, encodeState, planFromHash } from '@/lib/share'
 import { COLLAB_AVAILABLE, PEOPLE_COLORS, useCollab } from '@/lib/collab'
 
 const models = catalog as LedModel[]
@@ -36,7 +36,8 @@ const SHARE_PREFIX = '#s='
 
 /** A share link wins, then the copy this browser saved last time, then a fresh wall (`fresh`: first visit). */
 function loadInitial(): { walls: Wall[]; fresh: boolean } {
-  const fromLink = location.hash.startsWith(SHARE_PREFIX) ? decodeState(location.hash.slice(SHARE_PREFIX.length), models) : null
+  const linkPlan = planFromHash(location.hash)
+  const fromLink = linkPlan ? decodeState(linkPlan, models) : null
   let fromStore: Wall[] | null = null
   try {
     fromStore = decodeState(localStorage.getItem(STORE_KEY) ?? '', models)
@@ -68,7 +69,10 @@ export default function App() {
     }
   }, [walls])
   useEffect(() => {
-    if (location.hash.startsWith(SHARE_PREFIX)) history.replaceState(null, '', location.pathname + location.search)
+    // `#room=<id>&s=<plan>` keeps just the room: the plan only seeds an empty room, later edits live in the room.
+    const room = /^#(room=[a-z0-9]{6,32})&s=/.exec(location.hash)?.[1]
+    if (room) history.replaceState(null, '', `${location.pathname}${location.search}#${room}`)
+    else if (location.hash.startsWith(SHARE_PREFIX)) history.replaceState(null, '', location.pathname + location.search)
   }, [])
 
   const collab = useCollab(walls, setWalls, models, selectedId)
