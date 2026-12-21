@@ -8,7 +8,8 @@ const KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 export const COLLAB_AVAILABLE = Boolean(URL && KEY)
 
 export const ROOM_PREFIX = '#room='
-const supabase = COLLAB_AVAILABLE ? createClient(URL!, KEY!) : null
+// Realtime drops broadcasts above `eventsPerSecond` (default 10); a drag plus cursors goes over that.
+const supabase = COLLAB_AVAILABLE ? createClient(URL!, KEY!, { realtime: { params: { eventsPerSecond: 40 } } }) : null
 
 export const newRoomId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 10)
 /** Room id from `#room=<id>`; a plan may follow as `#room=<id>&s=<plan>` (see `planFromHash`). */
@@ -35,6 +36,7 @@ export interface Cursor { id: string; wallId: string; x: number; y: number; at: 
 
 const NAME_KEY = 'led-collab-name'
 const CURSOR_MS = 50 // at most 20 cursor updates a second
+const OPS_MS = 70 // at most ~14 edit messages a second; a drag sends its latest position, not every pixel
 const CURSOR_STALE_MS = 5000
 
 function me() {
@@ -91,6 +93,7 @@ export function useCollab(walls: Wall[], setWalls: Dispatch<SetStateAction<Wall[
     ch.on('broadcast', { event: 'ops' }, ({ payload }) => {
       const ops = (payload as { ops?: unknown })?.ops
       shared.current = applyOps(shared.current, ops, models)
+      wallsRef.current = applyOps(wallsRef.current, ops, models) // so a pending send never diffs against a state older than `shared`
       setWalls((cur) => applyOps(cur, ops, models))
     })
       .on('broadcast', { event: 'full' }, ({ payload }) => {
@@ -151,15 +154,35 @@ export function useCollab(walls: Wall[], setWalls: Dispatch<SetStateAction<Wall[
   }, [room, models, setWalls, self])
 
   // Send what changed since the last shared state. A state that just arrived from a peer is already in `shared`.
+  // Sends are spaced OPS_MS apart; the diff is taken when one goes out, so edits in between merge into one message.
+  const lastSend = useRef(0)
+  const sendTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => {
     if (!room || !synced.current || !channel.current) {
       if (!room) shared.current = walls
       return
     }
-    const ops: WallOp[] = diffWalls(shared.current, walls)
-    shared.current = applyOps(shared.current, ops, models)
-    if (ops.length) void channel.current.send({ type: 'broadcast', event: 'ops', payload: { ops } })
+    const flush = () => {
+      sendTimer.current = null
+      const ch = channel.current
+      if (!ch || !synced.current) return
+      const ops: WallOp[] = diffWalls(shared.current, wallsRef.current)
+      if (!ops.length) return
+      shared.current = applyOps(shared.current, ops, models)
+      lastSend.current = performance.now()
+      void ch.send({ type: 'broadcast', event: 'ops', payload: { ops } })
+    }
+    const wait = OPS_MS - (performance.now() - lastSend.current)
+    if (wait <= 0) flush()
+    else if (!sendTimer.current) sendTimer.current = setTimeout(flush, wait)
   }, [walls, room, models, syncedRoom])
+  useEffect(
+    () => () => {
+      if (sendTimer.current) clearTimeout(sendTimer.current)
+      sendTimer.current = null
+    },
+    [room],
+  )
 
   /** Tell others where the pointer is on the wall, in mm from its top-left corner; null when it leaves. */
   const sendCursor = useCallback((p: Point | null) => {
