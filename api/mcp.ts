@@ -6,6 +6,8 @@ import { calcWall, orient, type Environment, type LedModel } from '../src/lib/le
 import { encodeState } from '../src/lib/share.js'
 import { randomBytes } from 'node:crypto'
 import { planWall } from '../src/lib/screen-plan.js'
+import { editRoomWalls, roomIdFrom } from '../src/lib/room-edit.js'
+import { editRoom, RoomEmptyError } from '../src/lib/room-client.js'
 
 const models = catalog as LedModel[]
 const PROTOCOL = '2025-03-26'
@@ -31,6 +33,29 @@ const TOOLS = [
       required: ['wall_width', 'wall_height', 'screen_width', 'screen_height'],
     },
     annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: 'update_led_screen',
+    description:
+      'Change the plan in a live room made by plan_led_screen, so the people in it see the edit right away. Only works while someone has the room open. Give room_id (the room_url or its id) and only what changes: sizes not given stay as they are. Set add_wall to add another wall. Returns the new real screen size.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        room_id: { type: 'string', description: 'The room_url from plan_led_screen, or just the id after #room=.' },
+        wall: { type: 'string', description: 'Name or id of the wall to change. Default: the first wall.' },
+        add_wall: { type: 'boolean', description: 'Add a new wall instead of changing one.' },
+        wall_width: num,
+        wall_height: num,
+        screen_width: num,
+        screen_height: num,
+        unit: { type: 'string', enum: ['m', 'cm', 'mm'], default: 'm' },
+        environment: { type: 'string', enum: ['indoor', 'outdoor'] },
+        model_id: { type: 'string' },
+        name: { type: 'string', description: 'New wall name.' },
+      },
+      required: ['room_id'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   },
   {
     name: 'list_models',
@@ -89,6 +114,47 @@ function planLedScreen(a: Record<string, unknown>, origin: string) {
   return { content: [{ type: 'text', text }], structuredContent: result }
 }
 
+async function updateLedScreen(a: Record<string, unknown>) {
+  const room = roomIdFrom(typeof a.room_id === 'string' ? a.room_id : '')
+  if (!room) throw new Error('room_id must be a room link or the id after #room=.')
+  const unit = typeof a.unit === 'string' ? a.unit : 'm'
+  const k = UNIT_MM[unit]
+  if (!k) throw new Error('unit must be m, cm or mm.')
+  const opt = (key: string) => {
+    const v = a[key]
+    if (v === undefined) return undefined
+    if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) throw new Error(`${key} must be a positive number.`)
+    return v * k
+  }
+  const env = a.environment
+  if (env !== undefined && env !== 'indoor' && env !== 'outdoor') throw new Error('environment must be indoor or outdoor.')
+  let warnings: string[] = []
+  const { after, changed } = await editRoom(room, models, (current) => {
+    const r = editRoomWalls(
+      current,
+      {
+        wall: typeof a.wall === 'string' ? a.wall : undefined,
+        addWall: a.add_wall === true,
+        wallMm: { w: opt('wall_width'), h: opt('wall_height') },
+        screenMm: { w: opt('screen_width'), h: opt('screen_height') },
+        environment: env as Environment | undefined,
+        modelId: typeof a.model_id === 'string' ? a.model_id : undefined,
+        name: typeof a.name === 'string' ? a.name : undefined,
+      },
+      models,
+    )
+    warnings = r.warnings
+    return r
+  }, process.env.VITE_SUPABASE_URL ?? process.env.SUPABASE_URL, process.env.VITE_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY)
+  const rows = after.map((w) => {
+    const model = orient(models.find((x) => x.id === w.modelId)!, w.rotated)
+    const r = calcWall(model, w.cols, w.rows, w.wallMm)
+    return { name: w.name, wall_m: { width: m2(w.wallMm.w), height: m2(w.wallMm.h) }, actual_screen_m: { width: m2(r.screenMm.w), height: m2(r.screenMm.h) }, modules: { columns: w.cols, rows: w.rows }, fits_wall: r.fitsWall }
+  })
+  const result = { changed, walls: rows, warnings }
+  return { content: [{ type: 'text', text: (changed ? 'Updated the live room.\n\n' : 'Nothing changed.\n\n') + JSON.stringify(result, null, 2) }], structuredContent: result }
+}
+
 function listModels() {
   const rows = models.map((x) => ({ id: x.id, series: x.series, environment: x.environment, pitch_mm: x.pitchMm, cabinet_mm: x.cabinetMm }))
   return { content: [{ type: 'text', text: JSON.stringify(rows) }], structuredContent: { models: rows } }
@@ -96,7 +162,7 @@ function listModels() {
 
 type Rpc = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> }
 
-function handle(msg: Rpc, origin: string) {
+async function handle(msg: Rpc, origin: string) {
   const ok = (result: unknown) => ({ jsonrpc: '2.0', id: msg.id, result })
   const fail = (code: number, message: string) => ({ jsonrpc: '2.0', id: msg.id ?? null, error: { code, message } })
   switch (msg.method) {
@@ -116,10 +182,11 @@ function handle(msg: Rpc, origin: string) {
       const args = (msg.params?.arguments ?? {}) as Record<string, unknown>
       try {
         if (name === 'plan_led_screen') return ok(planLedScreen(args, origin))
+        if (name === 'update_led_screen') return ok(await updateLedScreen(args))
         if (name === 'list_models') return ok(listModels())
         return fail(-32602, `Unknown tool: ${String(name)}`)
       } catch (e) {
-        return ok({ isError: true, content: [{ type: 'text', text: e instanceof Error ? e.message : 'Invalid input.' }] })
+        return ok({ isError: true, content: [{ type: 'text', text: e instanceof RoomEmptyError ? `${e.message} Ask someone to open the room link, or make a new plan with plan_led_screen.` : e instanceof Error ? e.message : 'Invalid input.' }] })
       }
     }
     default:
@@ -162,7 +229,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   const host = String(req.headers['x-forwarded-host'] ?? req.headers.host ?? 'led-configurator.vercel.app')
   const origin = `https://${host}`
   const msgs = (Array.isArray(body) ? body : [body]) as Rpc[]
-  const replies = msgs.filter((m) => m && m.id !== undefined && m.method).map((m) => handle(m, origin))
+  const replies = await Promise.all(msgs.filter((m) => m && m.id !== undefined && m.method).map((m) => handle(m, origin)))
   if (replies.length === 0) return send(202) // notifications only
   return send(200, Array.isArray(body) ? replies : replies[0])
 }
