@@ -6,7 +6,7 @@ import { calcWall, orient, type Environment, type LedModel } from '../src/lib/le
 import { encodeState } from '../src/lib/share.js'
 import { randomBytes } from 'node:crypto'
 import { planWall } from '../src/lib/screen-plan.js'
-import { editRoomWalls, roomIdFrom } from '../src/lib/room-edit.js'
+import { editRoomWalls, placeScreen, roomIdFrom, type Position, type Spot } from '../src/lib/room-edit.js'
 import { editRoom, RoomEmptyError } from '../src/lib/room-client.js'
 import { saveRoom } from '../src/lib/room-store.js'
 import { createClient } from '@supabase/supabase-js'
@@ -15,11 +15,12 @@ const models = catalog as LedModel[]
 const PROTOCOL = '2025-03-26'
 
 const num = { type: 'number', exclusiveMinimum: 0 }
+const spot = { oneOf: [{ type: 'number', minimum: 0 }, { type: 'string', enum: ['left', 'center', 'right', 'top', 'bottom'] }] }
 const TOOLS = [
   {
     name: 'plan_led_screen',
     description:
-      'Plan an LED video wall screen. Returns `url` (opens the plan in the LED configurator for one person) and `room_url` (a new live collaboration room that opens with the plan: share it so several people edit together; give the user room_url when they want to work with others). Give the wall size and the screen size wanted (meters by default). The screen is rounded to whole modules, so the real size can differ slightly: the result says by how much.',
+      'Plan an LED video wall screen. Returns `url` (opens the plan in the LED configurator for one person) and `room_url` (a new live collaboration room that opens with the plan: share it so several people edit together; give the user room_url when they want to work with others). Give the wall size and the screen size wanted (meters by default). Optionally place the screen with position_x / position_y (default: centered). The screen is rounded to whole modules, so the real size can differ slightly: the result says by how much.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -31,6 +32,8 @@ const TOOLS = [
         environment: { type: 'string', enum: ['indoor', 'outdoor'] },
         model_id: { type: 'string', description: 'Optional catalog id from list_models. Default: best fit.' },
         name: { type: 'string', description: 'Optional wall name, up to 40 characters.' },
+        position_x: { ...spot, description: 'Move the screen sideways: distance from the wall\'s left edge (in unit), or left / center / right.' },
+        position_y: { ...spot, description: 'Move the screen up/down: distance from the wall\'s top edge (in unit), or top / center / bottom.' },
       },
       required: ['wall_width', 'wall_height', 'screen_width', 'screen_height'],
     },
@@ -39,7 +42,7 @@ const TOOLS = [
   {
     name: 'update_led_screen',
     description:
-      'Change the plan in a live room made by plan_led_screen, so the people in it see the edit right away. Works whether or not anyone has the room open: with nobody in it, the saved room is changed and shows when the link is opened. Give room_id (the room_url or its id) and only what changes: sizes not given stay as they are. Set add_wall to add another wall. Returns the new real screen size.',
+      'Change the plan in a live room made by plan_led_screen, so the people in it see the edit right away. Works whether or not anyone has the room open: with nobody in it, the saved room is changed and shows when the link is opened. Give room_id (the room_url or its id) and only what changes: sizes and position not given stay as they are. To move the screen on the wall use position_x / position_y (a distance from the left/top edge, or left/center/right and top/center/bottom); moving alone needs no sizes. Set add_wall to add another wall. Returns the new real screen size.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -54,6 +57,8 @@ const TOOLS = [
         environment: { type: 'string', enum: ['indoor', 'outdoor'] },
         model_id: { type: 'string' },
         name: { type: 'string', description: 'New wall name.' },
+        position_x: { ...spot, description: 'Move the screen sideways: distance from the wall\'s left edge (in unit), or left / center / right.' },
+        position_y: { ...spot, description: 'Move the screen up/down: distance from the wall\'s top edge (in unit), or top / center / bottom.' },
       },
       required: ['room_id'],
     },
@@ -72,6 +77,18 @@ const m2 = (mm: number) => +(mm / 1000).toFixed(2)
 
 const supa = () => ({ url: process.env.VITE_SUPABASE_URL ?? process.env.SUPABASE_URL, key: process.env.VITE_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY })
 
+function positionFrom(a: Record<string, unknown>, k: number): Position {
+  const one = (key: string, axis: 'x' | 'y'): Spot | undefined => {
+    const v = a[key]
+    if (v === undefined) return undefined
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) return v * k
+    const names: Record<string, Spot> = axis === 'x' ? { left: 'start', center: 'center', right: 'end' } : { top: 'start', center: 'center', bottom: 'end' }
+    if (typeof v === 'string' && names[v]) return names[v]
+    throw new Error(`${key} must be a distance from the ${axis === 'x' ? 'left' : 'top'} edge or ${axis === 'x' ? 'left, center, right' : 'top, center, bottom'}.`)
+  }
+  return { x: one('position_x', 'x'), y: one('position_y', 'y') }
+}
+
 async function planLedScreen(a: Record<string, unknown>, origin: string) {
   const unit = typeof a.unit === 'string' ? a.unit : 'm'
   const k = UNIT_MM[unit]
@@ -83,7 +100,7 @@ async function planLedScreen(a: Record<string, unknown>, origin: string) {
   }
   const env = a.environment
   if (env !== undefined && env !== 'indoor' && env !== 'outdoor') throw new Error('environment must be indoor or outdoor.')
-  const { wall, warnings } = planWall(
+  const { wall: planned, warnings } = planWall(
     {
       wallMm: { w: n('wall_width'), h: n('wall_height') },
       screenMm: { w: n('screen_width'), h: n('screen_height') },
@@ -93,8 +110,9 @@ async function planLedScreen(a: Record<string, unknown>, origin: string) {
     },
     models,
   )
+  const wall = placeScreen(planned, positionFrom(a, k), models)
   const model = orient(models.find((x) => x.id === wall.modelId)!, wall.rotated)
-  const r = calcWall(model, wall.cols, wall.rows, wall.wallMm)
+  const r = calcWall(model, wall.cols, wall.rows, wall.wallMm, wall.offsetMm)
   const plan = encodeState([wall])
   const url = `${origin}/#s=${plan}`
   // A room is just an id: people who open the same link edit together live. The link also carries the plan, so the first person in starts the room with it.
@@ -111,6 +129,7 @@ async function planLedScreen(a: Record<string, unknown>, origin: string) {
     requested_screen_m: { width: m2(wall.targetMm!.w), height: m2(wall.targetMm!.h) },
     actual_screen_m: { width: m2(r.screenMm.w), height: m2(r.screenMm.h) },
     difference_mm: { width: Math.round(r.screenMm.w - wall.targetMm!.w), height: Math.round(r.screenMm.h - wall.targetMm!.h) },
+    screen_position_m: { from_left: m2(r.marginMm.x), from_top: m2(r.marginMm.y) },
     fits_wall: r.fitsWall,
     module: { id: model.id, series: model.series, pitch_mm: model.pitchMm, environment: model.environment, turned_90deg: !!wall.rotated },
     modules: { columns: wall.cols, rows: wall.rows, total: r.cabinets },
@@ -148,6 +167,7 @@ async function updateLedScreen(a: Record<string, unknown>) {
         environment: env as Environment | undefined,
         modelId: typeof a.model_id === 'string' ? a.model_id : undefined,
         name: typeof a.name === 'string' ? a.name : undefined,
+        position: positionFrom(a, k),
       },
       models,
     )
@@ -156,8 +176,8 @@ async function updateLedScreen(a: Record<string, unknown>) {
   }, supa().url, supa().key)
   const rows = after.map((w) => {
     const model = orient(models.find((x) => x.id === w.modelId)!, w.rotated)
-    const r = calcWall(model, w.cols, w.rows, w.wallMm)
-    return { name: w.name, wall_m: { width: m2(w.wallMm.w), height: m2(w.wallMm.h) }, actual_screen_m: { width: m2(r.screenMm.w), height: m2(r.screenMm.h) }, modules: { columns: w.cols, rows: w.rows }, fits_wall: r.fitsWall }
+    const r = calcWall(model, w.cols, w.rows, w.wallMm, w.offsetMm)
+    return { name: w.name, screen_position_m: { from_left: m2(r.marginMm.x), from_top: m2(r.marginMm.y) }, wall_m: { width: m2(w.wallMm.w), height: m2(w.wallMm.h) }, actual_screen_m: { width: m2(r.screenMm.w), height: m2(r.screenMm.h) }, modules: { columns: w.cols, rows: w.rows }, fits_wall: r.fitsWall }
   })
   const result = { changed, live_room: live, walls: rows, warnings }
   return { content: [{ type: 'text', text: (changed ? (live ? 'Updated the live room and saved it.\n\n' : 'Updated the saved room; people see it when they open the link.\n\n') : 'Nothing changed.\n\n') + JSON.stringify(result, null, 2) }], structuredContent: result }

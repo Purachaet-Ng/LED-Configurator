@@ -1,5 +1,35 @@
-import { MAX_WALLS, type LedModel, type Size, type Wall } from './led.js'
+import { calcWall, MAX_WALLS, orient, type LedModel, type Size, type Wall } from './led.js'
 import { planWall } from './screen-plan.js'
+
+/** Where the screen sits on one axis: mm from the wall's left/top edge, or a named spot. */
+export type Spot = number | 'start' | 'center' | 'end'
+export interface Position {
+  x?: Spot
+  y?: Spot
+}
+
+/**
+ * The wall with its screen moved. An axis not given keeps where the screen is now (centered stays centered).
+ * Positions are clamped so the screen stays inside the wall.
+ */
+export function placeScreen(wall: Wall, pos: Position, models: LedModel[]): Wall {
+  if (pos.x === undefined && pos.y === undefined) return wall
+  const model = orient(models.find((m) => m.id === wall.modelId) ?? models[0], wall.rotated)
+  const { screenMm, marginMm } = calcWall(model, wall.cols, wall.rows, wall.wallMm, wall.offsetMm)
+  const axis = (spot: Spot | undefined, cur: number, room: number) => {
+    if (spot === undefined) return cur
+    const free = Math.max(room, 0)
+    const v = spot === 'start' ? 0 : spot === 'center' ? free / 2 : spot === 'end' ? free : spot
+    return Math.round(Math.min(Math.max(v, 0), free))
+  }
+  return {
+    ...wall,
+    offsetMm: {
+      x: axis(pos.x, marginMm.x, wall.wallMm.w - screenMm.w),
+      y: axis(pos.y, marginMm.y, wall.wallMm.h - screenMm.h),
+    },
+  }
+}
 
 export interface RoomEdit {
   /** Wall to change: its id or name. Default: the first wall. */
@@ -11,6 +41,8 @@ export interface RoomEdit {
   environment?: Wall['environment']
   modelId?: string
   name?: string
+  /** Move the screen on the wall. */
+  position?: Position
 }
 
 /** A room id from a room link (`…#room=abc123…`) or the bare id; null when it is neither. */
@@ -41,14 +73,17 @@ export function editRoomWalls(current: Wall[], edit: RoomEdit, models: LedModel[
     { wallMm, screenMm, environment: edit.environment ?? old.environment, modelId: edit.modelId, likeModelId: old.modelId, name: edit.name },
     models,
   )
+  // A new plan resets the position; keep where the screen was unless this edit moves it.
+  const keep = edit.addWall ? undefined : old.offsetMm
+  const placed = placeScreen({ ...planned, offsetMm: keep }, edit.position ?? {}, models)
   if (edit.addWall) {
     const used = new Set(current.map((w) => w.name))
     let n = 1
     while (used.has(`Wall ${n}`)) n++
     const id = `w${Math.random().toString(36).slice(2, 8)}`
-    const added: Wall = { ...planned, id, name: edit.name?.trim() ? planned.name : `Wall ${n}` }
+    const added: Wall = { ...placed, id, name: edit.name?.trim() ? planned.name : `Wall ${n}` }
     return { walls: [...current, added], wallId: id, warnings }
   }
-  const next: Wall = { ...planned, id: old.id, name: edit.name?.trim() ? planned.name : old.name, content: old.content, upload: old.upload }
+  const next: Wall = { ...placed, id: old.id, name: edit.name?.trim() ? planned.name : old.name, content: old.content, upload: old.upload }
   return { walls: current.map((w) => (w.id === old.id ? next : w)), wallId: old.id, warnings }
 }
