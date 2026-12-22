@@ -15,12 +15,11 @@ const models = catalog as LedModel[]
 const PROTOCOL = '2025-03-26'
 
 const num = { type: 'number', exclusiveMinimum: 0 }
-const spot = { oneOf: [{ type: 'number', minimum: 0 }, { type: 'string', enum: ['left', 'center', 'right', 'top', 'bottom'] }] }
 const TOOLS = [
   {
     name: 'plan_led_screen',
     description:
-      'Plan an LED video wall screen. Returns `url` (opens the plan in the LED configurator for one person) and `room_url` (a new live collaboration room that opens with the plan: share it so several people edit together; give the user room_url when they want to work with others). Give the wall size and the screen size wanted (meters by default). Optionally place the screen with position_x / position_y (default: centered). The screen is rounded to whole modules, so the real size can differ slightly: the result says by how much.',
+      'Plan an LED video wall screen. Returns `url` (opens the plan in the LED configurator for one person) and `room_url` (a new live collaboration room that opens with the plan: share it so several people edit together; give the user room_url when they want to work with others). Give the wall size and the screen size wanted (meters by default). Optionally place the screen on the wall with position_x / position_y (distance from left/top) or align_x / align_y (left/center/right, top/center/bottom); default: centered. The screen is rounded to whole modules, so the real size can differ slightly: the result says by how much.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -32,8 +31,10 @@ const TOOLS = [
         environment: { type: 'string', enum: ['indoor', 'outdoor'] },
         model_id: { type: 'string', description: 'Optional catalog id from list_models. Default: best fit.' },
         name: { type: 'string', description: 'Optional wall name, up to 40 characters.' },
-        position_x: { ...spot, description: 'Move the screen sideways: distance from the wall\'s left edge (in unit), or left / center / right.' },
-        position_y: { ...spot, description: 'Move the screen up/down: distance from the wall\'s top edge (in unit), or top / center / bottom.' },
+        position_x: { type: 'number', minimum: 0, description: 'MOVE THE SCREEN sideways: distance from the wall\'s left edge to the screen\'s left edge, in `unit`. 0 = flush left. Leave out to keep the current place.' },
+        position_y: { type: 'number', minimum: 0, description: 'MOVE THE SCREEN up/down: distance from the wall\'s top edge to the screen\'s top edge, in `unit`. 0 = flush top. Leave out to keep the current place.' },
+        align_x: { type: 'string', enum: ['left', 'center', 'right'], description: 'MOVE THE SCREEN sideways by name: flush left, centered, or flush right on the wall. Overrides position_x.' },
+        align_y: { type: 'string', enum: ['top', 'center', 'bottom'], description: 'MOVE THE SCREEN up/down by name: flush top, centered, or flush bottom on the wall. Overrides position_y.' },
       },
       required: ['wall_width', 'wall_height', 'screen_width', 'screen_height'],
     },
@@ -42,7 +43,7 @@ const TOOLS = [
   {
     name: 'update_led_screen',
     description:
-      'Change the plan in a live room made by plan_led_screen, so the people in it see the edit right away. Works whether or not anyone has the room open: with nobody in it, the saved room is changed and shows when the link is opened. Give room_id (the room_url or its id) and only what changes: sizes and position not given stay as they are. To move the screen on the wall use position_x / position_y (a distance from the left/top edge, or left/center/right and top/center/bottom); moving alone needs no sizes. Set add_wall to add another wall. Returns the new real screen size.',
+      'Change the plan in a live room made by plan_led_screen, so the people in it see the edit right away. Works whether or not anyone has the room open: with nobody in it, the saved room is changed and shows when the link is opened. Give room_id (the room_url or its id) and only what changes: sizes and position not given stay as they are. This tool MOVES THE SCREEN on the wall: use position_x / position_y (distance from the left/top edge) or align_x / align_y (left/center/right, top/center/bottom); moving alone needs no sizes. Set add_wall to add another wall. Returns the new real screen size.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -57,8 +58,10 @@ const TOOLS = [
         environment: { type: 'string', enum: ['indoor', 'outdoor'] },
         model_id: { type: 'string' },
         name: { type: 'string', description: 'New wall name.' },
-        position_x: { ...spot, description: 'Move the screen sideways: distance from the wall\'s left edge (in unit), or left / center / right.' },
-        position_y: { ...spot, description: 'Move the screen up/down: distance from the wall\'s top edge (in unit), or top / center / bottom.' },
+        position_x: { type: 'number', minimum: 0, description: 'MOVE THE SCREEN sideways: distance from the wall\'s left edge to the screen\'s left edge, in `unit`. 0 = flush left. Leave out to keep the current place.' },
+        position_y: { type: 'number', minimum: 0, description: 'MOVE THE SCREEN up/down: distance from the wall\'s top edge to the screen\'s top edge, in `unit`. 0 = flush top. Leave out to keep the current place.' },
+        align_x: { type: 'string', enum: ['left', 'center', 'right'], description: 'MOVE THE SCREEN sideways by name: flush left, centered, or flush right on the wall. Overrides position_x.' },
+        align_y: { type: 'string', enum: ['top', 'center', 'bottom'], description: 'MOVE THE SCREEN up/down by name: flush top, centered, or flush bottom on the wall. Overrides position_y.' },
       },
       required: ['room_id'],
     },
@@ -78,15 +81,20 @@ const m2 = (mm: number) => +(mm / 1000).toFixed(2)
 const supa = () => ({ url: process.env.VITE_SUPABASE_URL ?? process.env.SUPABASE_URL, key: process.env.VITE_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY })
 
 function positionFrom(a: Record<string, unknown>, k: number): Position {
-  const one = (key: string, axis: 'x' | 'y'): Spot | undefined => {
-    const v = a[key]
+  const one = (axis: 'x' | 'y'): Spot | undefined => {
+    const name = a[`align_${axis}`]
+    const names: Record<string, Spot> = axis === 'x' ? { left: 'start', center: 'center', right: 'end' } : { top: 'start', center: 'center', bottom: 'end' }
+    if (name !== undefined) {
+      if (typeof name === 'string' && names[name]) return names[name]
+      throw new Error(`align_${axis} must be ${axis === 'x' ? 'left, center or right' : 'top, center or bottom'}.`)
+    }
+    const v = a[`position_${axis}`]
     if (v === undefined) return undefined
     if (typeof v === 'number' && Number.isFinite(v) && v >= 0) return v * k
-    const names: Record<string, Spot> = axis === 'x' ? { left: 'start', center: 'center', right: 'end' } : { top: 'start', center: 'center', bottom: 'end' }
-    if (typeof v === 'string' && names[v]) return names[v]
-    throw new Error(`${key} must be a distance from the ${axis === 'x' ? 'left' : 'top'} edge or ${axis === 'x' ? 'left, center, right' : 'top, center, bottom'}.`)
+    if (typeof v === 'string' && names[v]) return names[v] // a client that sends the name here still works
+    throw new Error(`position_${axis} must be a distance (0 or more) from the ${axis === 'x' ? 'left' : 'top'} edge.`)
   }
-  return { x: one('position_x', 'x'), y: one('position_y', 'y') }
+  return { x: one('x'), y: one('y') }
 }
 
 async function planLedScreen(a: Record<string, unknown>, origin: string) {
