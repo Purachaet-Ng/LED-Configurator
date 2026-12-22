@@ -20,6 +20,18 @@ describe('editRoomWalls', () => {
     expect(models.find((m) => m.id === old.modelId)!.pitchMm).toBe(model.pitchMm)
     expect(calcWall(model, w.cols, w.rows, w.wallMm).fitsWall).toBe(true)
   })
+  it('moves the screen to a named spot or a distance, and keeps it through a resize', () => {
+    const [old] = start()
+    const m = (w: typeof old) => calcWall(orient(models.find((x) => x.id === w.modelId)!, w.rotated), w.cols, w.rows, w.wallMm, w.offsetMm)
+    const left = editRoomWalls([old], { position: { x: 'start', y: 'end' } }, models).walls[0]
+    expect(m(left).marginMm.x).toBe(0)
+    expect(m(left).marginMm.y).toBeCloseTo(old.wallMm.h - m(left).screenMm.h)
+    const far = editRoomWalls([left], { position: { x: 99999 } }, models).walls[0]
+    expect(m(far).marginMm.x + m(far).screenMm.w).toBeCloseTo(old.wallMm.w)
+    expect(m(far).marginMm.y).toBeCloseTo(m(left).marginMm.y) // y not given: stays
+    const resized = editRoomWalls([left], { screenMm: { w: 1000 } }, models).walls[0]
+    expect(m(resized).marginMm.x).toBe(0)
+  })
   it('adds a wall, finds walls by name, rejects unknown walls', () => {
     const cur = start()
     const added = editRoomWalls(cur, { addWall: true, wallMm: { w: 4000, h: 3000 }, screenMm: { w: 2000, h: 1000 } }, models)
