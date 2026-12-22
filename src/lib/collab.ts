@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateA
 import { createClient, type RealtimeChannel } from '@supabase/supabase-js'
 import type { LedModel, Point, Wall } from './led'
 import { applyOps, diffWalls, readFull, wireWall, type WallOp } from './collab-sync'
+import { loadRoom, saveRoom } from './room-store'
 
 const URL = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
@@ -38,6 +39,7 @@ const NAME_KEY = 'led-collab-name'
 const CURSOR_MS = 50 // at most 20 cursor updates a second
 const OPS_MS = 70 // at most ~14 edit messages a second; a drag sends its latest position, not every pixel
 const CURSOR_STALE_MS = 5000
+const SAVE_MS = 1500 // a room is saved at most this often while people edit
 
 function me() {
   let name = ''
@@ -53,7 +55,7 @@ function me() {
 const text = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '')
 
 /**
- * Live co-editing of the walls through Supabase Realtime (Broadcast + Presence, no database tables).
+ * Live co-editing of the walls through Supabase Realtime (Broadcast + Presence). The latest walls are also saved (see room-store.ts), so a room opens as it was left.
  * Edits travel as per-field changes, so people editing different walls or fields never overwrite each other;
  * the same field edited at once goes to whoever's change arrives last. Uploaded files stay on the device that added them.
  */
@@ -83,6 +85,7 @@ export function useCollab(walls: Wall[], setWalls: Dispatch<SetStateAction<Wall[
     if (!supabase || !room) return
     const { id } = self
     synced.current = false
+    let cancelled = false
     shared.current = wallsRef.current
     const markSynced = () => {
       synced.current = true
@@ -136,14 +139,25 @@ export function useCollab(walls: Wall[], setWalls: Dispatch<SetStateAction<Wall[
         if (status !== 'SUBSCRIBED') return
         await ch.track({ ...self, wallId: selectedRef.current })
         void ch.send({ type: 'broadcast', event: 'hello', payload: {} })
-        // Nobody answered: this tab starts the room with what it has.
-        setTimeout(markSynced, 1500)
+        // Nobody answered: restore the saved room, or start it with what this tab has.
+        setTimeout(async () => {
+          if (synced.current) return
+          const saved = await loadRoom(supabase, room, models)
+          if (synced.current || cancelled) return
+          markSynced()
+          if (saved) {
+            shared.current = saved
+            wallsRef.current = saved
+            setWalls(saved)
+          } else void saveRoom(supabase, room, shared.current)
+        }, 1500)
       })
     const sweep = setInterval(() => {
       const cutoff = Date.now() - CURSOR_STALE_MS
       setCursors((c) => (Object.values(c).some((x) => x.at < cutoff) ? Object.fromEntries(Object.entries(c).filter(([, x]) => x.at >= cutoff)) : c))
     }, 2000)
     return () => {
+      cancelled = true
       clearInterval(sweep)
       channel.current = null
       void supabase.removeChannel(ch)
@@ -155,6 +169,14 @@ export function useCollab(walls: Wall[], setWalls: Dispatch<SetStateAction<Wall[
 
   // Send what changed since the last shared state. A state that just arrived from a peer is already in `shared`.
   // Sends are spaced OPS_MS apart; the diff is taken when one goes out, so edits in between merge into one message.
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const saveSoon = () => {
+    if (!supabase || !room || saveTimer.current) return
+    saveTimer.current = setTimeout(() => {
+      saveTimer.current = null
+      void saveRoom(supabase, room, shared.current)
+    }, SAVE_MS)
+  }
   const lastSend = useRef(0)
   const sendTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => {
@@ -171,6 +193,7 @@ export function useCollab(walls: Wall[], setWalls: Dispatch<SetStateAction<Wall[
       shared.current = applyOps(shared.current, ops, models)
       lastSend.current = performance.now()
       void ch.send({ type: 'broadcast', event: 'ops', payload: { ops } })
+      saveSoon()
     }
     const wait = OPS_MS - (performance.now() - lastSend.current)
     if (wait <= 0) flush()
@@ -180,6 +203,9 @@ export function useCollab(walls: Wall[], setWalls: Dispatch<SetStateAction<Wall[
     () => () => {
       if (sendTimer.current) clearTimeout(sendTimer.current)
       sendTimer.current = null
+      if (saveTimer.current && supabase && room) void saveRoom(supabase, room, shared.current) // leaving: save the pending edit now
+      if (saveTimer.current) clearTimeout(saveTimer.current)
+      saveTimer.current = null
     },
     [room],
   )
