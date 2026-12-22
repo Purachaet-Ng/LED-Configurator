@@ -1,7 +1,9 @@
-// Server side only: joins a collaboration room over Supabase Realtime like a browser tab, reads the live walls, sends the edit.
+// Server side only: edits a room. With people in it, joins over Supabase Realtime like a browser tab and sends the edit live;
+// with nobody in it, edits the saved copy. Either way the result is saved, so reopening the room link shows it.
 import { createClient } from '@supabase/supabase-js'
 import { applyOps, diffWalls, readFull } from './collab-sync.js'
 import type { LedModel, Wall } from './led.js'
+import { loadRoom, saveRoom } from './room-store.js'
 
 const WAIT_MS = 3000
 
@@ -32,16 +34,20 @@ export async function editRoom(
     })
     await ch.send({ type: 'broadcast', event: 'hello', payload: {} })
     for (let waited = 0; !current && waited < WAIT_MS; waited += 100) await new Promise((r) => setTimeout(r, 100))
-    if (!current) throw new RoomEmptyError('Nobody is in this room right now, so there is no live plan to change.')
-    const before: Wall[] = current
+    const live = current !== null
+    const before: Wall[] | null = current ?? (await loadRoom(client, room, models))
+    if (!before) throw new RoomEmptyError('This room has no saved plan and nobody is in it.')
     const { walls, wallId } = edit(before)
     const ops = diffWalls(before, walls)
-    if (ops.length) {
+    if (ops.length && !live) {
+      if (!(await saveRoom(client, room, applyOps(before, ops, models)))) throw new Error('Could not save the room.')
+    } else if (ops.length) {
       await ch.track({ id, name: 'AI assistant', color: 0, wallId })
       const res = await ch.send({ type: 'broadcast', event: 'ops', payload: { ops } })
       if (res !== 'ok') throw new Error('The room did not accept the change.')
+      await saveRoom(client, room, applyOps(before, ops, models))
     }
-    return { before, after: applyOps(before, ops, models), changed: ops.length > 0 }
+    return { before, after: applyOps(before, ops, models), changed: ops.length > 0, live }
   } finally {
     await client.removeChannel(ch)
   }

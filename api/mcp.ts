@@ -8,6 +8,8 @@ import { randomBytes } from 'node:crypto'
 import { planWall } from '../src/lib/screen-plan.js'
 import { editRoomWalls, roomIdFrom } from '../src/lib/room-edit.js'
 import { editRoom, RoomEmptyError } from '../src/lib/room-client.js'
+import { saveRoom } from '../src/lib/room-store.js'
+import { createClient } from '@supabase/supabase-js'
 
 const models = catalog as LedModel[]
 const PROTOCOL = '2025-03-26'
@@ -37,7 +39,7 @@ const TOOLS = [
   {
     name: 'update_led_screen',
     description:
-      'Change the plan in a live room made by plan_led_screen, so the people in it see the edit right away. Only works while someone has the room open. Give room_id (the room_url or its id) and only what changes: sizes not given stay as they are. Set add_wall to add another wall. Returns the new real screen size.',
+      'Change the plan in a live room made by plan_led_screen, so the people in it see the edit right away. Works whether or not anyone has the room open: with nobody in it, the saved room is changed and shows when the link is opened. Give room_id (the room_url or its id) and only what changes: sizes not given stay as they are. Set add_wall to add another wall. Returns the new real screen size.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -68,7 +70,9 @@ const TOOLS = [
 const UNIT_MM: Record<string, number> = { m: 1000, cm: 10, mm: 1 }
 const m2 = (mm: number) => +(mm / 1000).toFixed(2)
 
-function planLedScreen(a: Record<string, unknown>, origin: string) {
+const supa = () => ({ url: process.env.VITE_SUPABASE_URL ?? process.env.SUPABASE_URL, key: process.env.VITE_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY })
+
+async function planLedScreen(a: Record<string, unknown>, origin: string) {
   const unit = typeof a.unit === 'string' ? a.unit : 'm'
   const k = UNIT_MM[unit]
   if (!k) throw new Error('unit must be m, cm or mm.')
@@ -96,9 +100,13 @@ function planLedScreen(a: Record<string, unknown>, origin: string) {
   // A room is just an id: people who open the same link edit together live. The link also carries the plan, so the first person in starts the room with it.
   const roomId = randomBytes(5).toString('hex')
   const roomUrl = `${origin}/#room=${roomId}&s=${plan}`
+  // Save the room now, so update_led_screen works before anyone opens the link.
+  const { url: sUrl, key: sKey } = supa()
+  const saved = sUrl && sKey ? await saveRoom(createClient(sUrl, sKey), roomId, [wall]) : false
   const result = {
     url,
     room_url: roomUrl,
+    room_saved: saved,
     wall_m: { width: m2(wall.wallMm.w), height: m2(wall.wallMm.h) },
     requested_screen_m: { width: m2(wall.targetMm!.w), height: m2(wall.targetMm!.h) },
     actual_screen_m: { width: m2(r.screenMm.w), height: m2(r.screenMm.h) },
@@ -129,7 +137,7 @@ async function updateLedScreen(a: Record<string, unknown>) {
   const env = a.environment
   if (env !== undefined && env !== 'indoor' && env !== 'outdoor') throw new Error('environment must be indoor or outdoor.')
   let warnings: string[] = []
-  const { after, changed } = await editRoom(room, models, (current) => {
+  const { after, changed, live } = await editRoom(room, models, (current) => {
     const r = editRoomWalls(
       current,
       {
@@ -145,14 +153,14 @@ async function updateLedScreen(a: Record<string, unknown>) {
     )
     warnings = r.warnings
     return r
-  }, process.env.VITE_SUPABASE_URL ?? process.env.SUPABASE_URL, process.env.VITE_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY)
+  }, supa().url, supa().key)
   const rows = after.map((w) => {
     const model = orient(models.find((x) => x.id === w.modelId)!, w.rotated)
     const r = calcWall(model, w.cols, w.rows, w.wallMm)
     return { name: w.name, wall_m: { width: m2(w.wallMm.w), height: m2(w.wallMm.h) }, actual_screen_m: { width: m2(r.screenMm.w), height: m2(r.screenMm.h) }, modules: { columns: w.cols, rows: w.rows }, fits_wall: r.fitsWall }
   })
-  const result = { changed, walls: rows, warnings }
-  return { content: [{ type: 'text', text: (changed ? 'Updated the live room.\n\n' : 'Nothing changed.\n\n') + JSON.stringify(result, null, 2) }], structuredContent: result }
+  const result = { changed, live_room: live, walls: rows, warnings }
+  return { content: [{ type: 'text', text: (changed ? (live ? 'Updated the live room and saved it.\n\n' : 'Updated the saved room; people see it when they open the link.\n\n') : 'Nothing changed.\n\n') + JSON.stringify(result, null, 2) }], structuredContent: result }
 }
 
 function listModels() {
@@ -181,12 +189,12 @@ async function handle(msg: Rpc, origin: string) {
       const name = msg.params?.name
       const args = (msg.params?.arguments ?? {}) as Record<string, unknown>
       try {
-        if (name === 'plan_led_screen') return ok(planLedScreen(args, origin))
+        if (name === 'plan_led_screen') return ok(await planLedScreen(args, origin))
         if (name === 'update_led_screen') return ok(await updateLedScreen(args))
         if (name === 'list_models') return ok(listModels())
         return fail(-32602, `Unknown tool: ${String(name)}`)
       } catch (e) {
-        return ok({ isError: true, content: [{ type: 'text', text: e instanceof RoomEmptyError ? `${e.message} Ask someone to open the room link, or make a new plan with plan_led_screen.` : e instanceof Error ? e.message : 'Invalid input.' }] })
+        return ok({ isError: true, content: [{ type: 'text', text: e instanceof RoomEmptyError ? `${e.message} Make a new plan with plan_led_screen.` : e instanceof Error ? e.message : 'Invalid input.' }] })
       }
     }
     default:
